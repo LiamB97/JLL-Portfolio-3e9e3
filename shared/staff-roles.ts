@@ -2,6 +2,7 @@ export const staffRoleLabels = {
   broker: 'Broker',
   broker_admin: 'Broker admin',
   development_consultant: 'Development consultant',
+  portfolio_lead: 'Portfolio lead',
   admin: 'Admin',
 } as const;
 
@@ -19,3 +20,9 @@ export const canManagePortfolioStock = (role: StaffRole) =>
 
 export const canUseBuyerTools = (role: StaffRole) =>
   role === 'broker' || canManagePortfolioStock(role);
+
+export const canViewTeamActivity = (role: StaffRole) =>
+  role === 'admin' || role === 'portfolio_lead';
+
+export const canViewAllDevelopmentReviews = (role: StaffRole) =>
+  role === 'admin' || role === 'portfolio_lead';

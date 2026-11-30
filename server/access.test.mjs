@@ -183,6 +183,161 @@ test('reviewers can remove an unavailable bedroom type without leaving an obsole
  assert.equal((await save(admin,onlyType,[],{2:850000})).status,200);
  assert.deepEqual((await reviewFor(consultant)).development.unitPrices,{2:850000});
 });
+test('assigned consultants can add a studio and resolve a website conflict without seeing other assignments',async()=>{
+ const raw=id=>({id,city:'London',tenureType:['sale'],isNewDevelopment:true,title:id,
+  developmentHeadline:id+', Angel',postcode:'N1 7AA',lat:51.53,lng:-.1,price:{minAmount:600000,currencyCode:'GBP'},
+  rooms:{bedrooms:['1 Bed','2 Bed','3 Bed']},description:'New London homes.',images:['https://example.test/original.jpg'],
+  amenities:['Garden'],pageUrl:'/sale-development/'+id});
+ const own=raw('Green Residence'),other={...raw('Park Residence'),postcode:'N1 7AB',lat:51.531};
+ const e=environment({fetchListings:async()=>[own,other]});
+ const admin=await e.owner();
+ const consultant=await e.broker(admin,'studio-review@example.test','development_consultant');
+ const otherConsultant=await e.broker(admin,'other-review@example.test','development_consultant');
+ const reviews='admin/development-reviews',website='admin/source-review',developmentId='jll-'+own.id;
+ const scan=()=>e.call('admin/sync',{actor:admin,method:'POST',body:{}});
+ assert.equal((await scan()).status,200);
+ assert.equal((await e.call(reviews,{actor:admin,method:'PUT',body:{
+  developmentId,assigneeId:consultant.user.id,version:null,
+ }})).status,200);
+ const {data:{reviews:[review]}}=await e.call(reviews,{actor:consultant});
+ const prices={action:'save-prices',developmentId,version:review.version,expectedBedrooms:[1,2,3],expectedUnitPrices:{},unitPrices:{0:450000}};
+ assert.equal((await e.call(reviews,{actor:consultant,method:'POST',body:{...prices,addBedrooms:[0,2]}})).status,422);
+ assert.equal((await e.call(reviews,{actor:consultant,method:'POST',body:{...prices,addBedrooms:[0,4]}})).status,200);
+ assert.equal((await e.call(reviews,{actor:consultant,method:'POST',body:{...prices,addBedrooms:[0]}})).status,409);
+ own.description='Updated sales copy.';
+ own.images=['https://example.test/updated.jpg'];
+ const otherRecord=(await e.call('admin/developments',{actor:admin})).data.find(row=>row.id==='jll-'+other.id);
+ assert.equal((await e.call('admin/developments/'+otherRecord.id,{actor:admin,method:'PUT',body:{...otherRecord,priceFrom:800000}})).status,200);
+ assert.equal((await scan()).status,200);
+ let published=(await e.call('developments')).data.find(row=>row.id===developmentId);
+ assert.deepEqual(published.bedrooms,[0,1,2,3,4]);
+ assert.equal(published.unitPrices['0'],450000);
+ assert.equal(published.description,own.description);
+ assert.deepEqual(published.images,own.images);
+ const {data:scope}=await e.call(website,{actor:consultant});
+ assert.deepEqual(scope.changes.map(change=>change.id),[developmentId]);
+ const update=scope.runs[0].changes.find(change=>change.id===developmentId);
+ assert.ok(update.updated.includes('description')&&update.updated.includes('images'));
+ assert.ok(update.review.includes('bedrooms'));
+ assert.ok(scope.runs.every(run=>run.changes.every(change=>change.id===developmentId)));
+ assert.equal((await e.call(website,{actor:admin})).data.changes.length,2);
+ const conflict=scope.changes[0].fields.find(field=>field.field==='bedrooms');
+ const decision={id:developmentId,field:'bedrooms',version:conflict.version,choice:'website'};
+ assert.equal((await e.call(website,{actor:otherConsultant,method:'POST',body:decision})).status,403);
+ assert.equal((await e.call(website,{actor:consultant,method:'POST',body:decision})).status,200);
+ published=(await e.call('developments')).data.find(row=>row.id===developmentId);
+ assert.deepEqual(published.bedrooms,[1,2,3]);
+ assert.deepEqual(published.unitPrices,{});
+});
+
+test('office assignments follow staff invitations and reports distinguish APAC from UK APAC',async()=>{
+ const e=environment(),admin=await e.owner();
+ const manager=await e.broker(admin,'office-manager@example.test','broker_admin');
+ const invite=(actor,name,email,office)=>e.call('admin/users/invite',{actor,method:'POST',body:{name,email,role:'broker',office}});
+ assert.equal((await invite(manager,'Blocked','blocked-office@example.test','singapore')).status,403);
+ assert.equal((await invite(admin,'Invalid','invalid-office@example.test','london')).status,422);
+ const sg=await invite(admin,'APAC broker','apac@example.test','singapore');
+ const uk=await invite(admin,'UK APAC broker','uk-apac@example.test','uk-apac');
+ assert.equal(sg.status,201);
+ assert.equal(uk.status,201);
+ const pendingOffice='admin/invites/'+sg.data.id+'/office';
+ assert.equal((await e.call(pendingOffice,{actor:manager,method:'POST',body:{office:'beijing'}})).status,403);
+ assert.equal((await e.call(pendingOffice,{actor:admin,method:'POST',body:{office:'hong-kong'}})).status,200);
+ const accept=invitation=>e.call('access/accept',{method:'POST',body:{
+  email:invitation.data.email,token:invitation.data.token,password:randomBytes(18).toString('hex'),
+  whatsapp:'+447900000029',office:'shanghai',
+ }});
+ const apac=await accept(sg),london=await accept(uk);
+ assert.equal(apac.data.user.office,'hong-kong');
+ assert.equal(london.data.user.office,'uk-apac');
+ const report=office=>e.call('admin/activity?office='+office,{actor:admin});
+ assert.deepEqual((await report('apac')).data.rows.map(row=>row.id),[apac.data.user.id]);
+ assert.deepEqual((await report('hong-kong')).data.rows.map(row=>row.id),[apac.data.user.id]);
+ assert.deepEqual((await report('uk-apac')).data.rows.map(row=>row.id),[london.data.user.id]);
+ await e.call('admin/users/'+manager.user.id,{actor:admin,method:'POST',body:{office:'uk'}});
+ assert.deepEqual((await report('uk-all')).data.rows.map(row=>row.id),[manager.user.id,london.data.user.id]);
+ assert.deepEqual((await report('apac')).data.rows.map(row=>row.id),[apac.data.user.id]);
+ assert.equal((await report('invalid')).status,422);
+ const update=await e.call('admin/users/'+apac.data.user.id,{actor:admin,method:'POST',body:{office:'beijing'}});
+ assert.equal(update.status,200);
+ const me=await e.call('access/me',{actor:{cookie:apac.cookie,csrf:apac.data.csrf}});
+ assert.equal(me.data.user.office,'beijing');
+ const summary=(await e.call('admin/activity?view=overview',{actor:admin})).data;
+ assert.equal(summary.staff.find(user=>user.id===apac.data.user.id).office,'beijing');
+});
+
+test('Portfolio lead has full team reporting and read-only review access',async()=>{
+ const e=environment(),admin=await e.owner();
+ const leader=await e.broker(admin,'team-lead@example.test','portfolio_lead');
+ const reviewer=await e.broker(admin,'reviewer@example.test','development_consultant');
+ const developmentId=samples[0].id, reviewPath='admin/development-reviews';
+ await e.repository.update(state=>{
+  state.developments[0].sample=false;
+  state.collections=[{id:'private-map',slug:'private-map',title:'Private buyer name',ownerId:admin.user.id,developmentIds:[developmentId]}];
+  state.developmentReviews=[{developmentId,assigneeId:reviewer.user.id,version:'assigned',nextReminderAt:Date.now()}];
+ });
+ const asLeader=(path,opts)=>e.call(path,{actor:leader,...opts});
+ assert.equal(leader.user.whatsapp,'');
+ assert.equal((await asLeader('admin/source-review')).status,200);
+ const reviews=await asLeader(reviewPath);
+ assert.equal(reviews.data.canViewAll,true);
+ assert.equal(reviews.data.canAssign,false);
+ assert.equal(reviews.data.reviews[0].assigneeId,reviewer.user.id);
+ assert.equal((await asLeader(reviewPath,{method:'POST',body:{action:'confirm',developmentId,version:'assigned'}})).status,403);
+ assert.equal((await asLeader(reviewPath,{method:'POST',body:{action:'assign',developmentId,assigneeId:leader.user.id}})).status,403);
+ const overview=await asLeader('admin/activity?view=overview');
+ assert.ok(overview.data.staff.some(row=>row.id===reviewer.user.id));
+ assert.equal(overview.data.collections[0].title,'Private buyer name');
+ const report=await asLeader('admin/activity');
+ assert.ok(report.data.rows.some(row=>row.id===admin.user.id&&row.email===admin.user.email&&!('shareSlug' in row)));
+ assert.ok(report.data.timeline.some(event=>event.event==='login'));
+ assert.equal((await asLeader('admin/activity?export=timeline')).status,200);
+ assert.ok((await asLeader('admin/activity?view=people')).data.some(row=>row.id===reviewer.user.id));
+ for(const path of ['admin/developments','admin/collections','admin/users','admin/buyer-access','admin/analytics','admin/brochures/manage']){
+  assert.equal((await asLeader(path)).status,403,path);
+ }
+ for(const [path,method] of [['admin/import','POST'],['admin/sync','POST'],['admin/developments/'+developmentId,'PUT'],['admin/developments/'+developmentId,'DELETE'],['admin/source-review','POST']]){
+  assert.equal((await asLeader(path,{method,body:{}})).status,403,path);
+ }
+});
+
+test('stock alerts record meaningful edits and the admin can send both example types',async()=>{
+ const fakeDelivery=[];
+ const stockEmail={from:'portfolio@example.test',to:'alerts@example.test',sendExamples:async(id,messages)=>{
+  fakeDelivery.push({id,messages});
+  return messages.length;
+ }};
+ const e=environment({stockEmail}),admin=await e.owner(),broker=await e.broker(admin,'routine-broker@example.test');
+ const consultant=await e.broker(admin,'stock-consultant@example.test','development_consultant');
+ const developmentId=samples[0].id, reviewPath='admin/development-reviews';
+ await e.repository.update(state=>{
+  const d=state.developments[0];
+  Object.assign(d,{sample:false,bedrooms:[1,2],unitPrices:{2:600000}});
+  state.developmentReviews=[{developmentId,assigneeId:consultant.user.id,version:'assigned',nextReminderAt:Date.now()}];
+ });
+ const prices={action:'save-prices',developmentId,version:'assigned',expectedBedrooms:[1,2],expectedUnitPrices:{2:600000},addBedrooms:[0],unitPrices:{0:325000,2:615000}};
+ assert.equal((await e.call(reviewPath,{actor:consultant,method:'POST',body:prices})).status,200);
+ const changed=await e.repository.read();
+ const [job]=changed.staffStockMail;
+ assert.equal(job.to,'alerts@example.test');
+ assert.match(job.text,/Studio: Unconfirmed → £325,000/);
+ assert.match(job.text,/2-bed: £600,000 → £615,000/);
+ const version=changed.developmentReviews[0].version;
+ assert.equal((await e.call(reviewPath,{actor:consultant,method:'POST',body:{...prices,version,addBedrooms:[],expectedBedrooms:[0,1,2],expectedUnitPrices:prices.unitPrices}})).status,200);
+ assert.equal((await e.call(reviewPath,{actor:consultant,method:'POST',body:{action:'confirm',version,developmentId}})).status,200);
+ assert.equal((await e.call('admin/collections',{actor:broker,method:'POST',body:{title:'Routine collection',developmentIds:[developmentId]}})).status,201);
+ assert.equal((await e.repository.read()).staffStockMail.length,1);
+ const examplePath='admin/stock-email/examples';
+ const body={additionalEmail:'test@example.test',requestId:'12345678-0000-0000-0000-000000000000'};
+ assert.equal((await e.call(examplePath,{actor:broker,method:'POST',body})).status,403);
+ assert.equal((await e.call(examplePath,{actor:consultant,method:'POST',body})).status,403);
+ assert.deepEqual((await e.call(examplePath,{actor:admin,method:'POST',body})).data,{sent:4});
+ const [delivery]=fakeDelivery;
+ assert.deepEqual(delivery.messages.map(message=>message.to),['alerts@example.test','alerts@example.test','test@example.test','test@example.test']);
+ assert.ok(delivery.messages.every(message=>message.subject.startsWith('[TEST] ')&&message.text.startsWith('Example only.')));
+ assert.equal((await e.repository.read()).staffStockMail.length,1);
+});
+
 test('regional rollouts add colleagues to current published stock and preserve existing reviews',async()=>{
  const e=environment(),admin=await e.owner(),path='admin/development-reviews';
  const existing=await e.broker(admin,'existing@example.test','broker_admin');

@@ -8,7 +8,7 @@ import initialTransport from './data/tfl-network.json' with {type:'json'};
 import {transportService} from './transport.mjs';
 import {connectionsService} from './connections.mjs';
 import {samples} from './model.mjs';
-import {applySource,fetchSource} from './sync.mjs';
+import {fetchSource} from './sync.mjs';
 import {createNetlifyApi} from './netlify-api.mjs';
 import {refreshPortfolio} from './netlify-store.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -33,10 +33,10 @@ const api=createNetlifyApi({repository,password,brochureFiles,network,connection
 app.use('/api',async(req,res,next)=>{try{const headers=new Headers();for(const [key,value]of Object.entries(req.headers))if(value!==undefined)headers.set(key,Array.isArray(value)?value.join(','):value);const body=['GET','HEAD'].includes(req.method)?undefined:JSON.stringify(req.body||{});const response=await api(new Request(`${req.protocol}://${req.get('host')}${req.originalUrl}`,{method:req.method,headers,...(body?{body}:{})}),{ip:req.ip});res.status(response.status);response.headers.forEach((value,key)=>res.set(key,value));res.send(Buffer.from(await response.arrayBuffer()));}catch(error){next(error);}});
 app.use(express.static(path.join(root,'dist')));app.get('/{*path}',(_,res)=>{if(existsSync(path.join(root,'dist/index.html')))res.sendFile(path.join(root,'dist/index.html'));else res.status(503).send('Run npm run build, or use npm run dev.');});
 app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.status===413?'Import exceeds the 2MB limit.':'Request failed.'}));
-const syncHours=Number(process.env.AUTO_SYNC_HOURS??6);
+const syncHours=Number(process.env.AUTO_SYNC_HOURS??24);
 if(Number.isFinite(syncHours)&&syncHours>0){
  let syncing=false;
- const sync=async()=>{if(syncing)return;syncing=true;try{const result=applySource(db,await fetchSource());console.log(`JLL stock refreshed: ${result.imported} developments; ${result.skipped.length} require review.`);}catch(e){console.error('JLL refresh failed; existing stock preserved:',e.message);}finally{syncing=false;}};
+ const sync=async()=>{if(syncing)return;syncing=true;try{const result=await refreshPortfolio(repository,fetchSource,undefined,'scheduled');console.log(`JLL stock scan ${result.status}; ${result.imported} listings checked.`);}catch(e){console.error('JLL refresh failed; existing stock preserved:',e.message);}finally{syncing=false;}};
  setTimeout(sync,5000).unref();setInterval(sync,Math.max(syncHours,1)*3600000).unref();
 }
 const port=Number(process.env.PORT||3001);app.listen(port,process.env.HOST||'127.0.0.1',()=>console.log(`Portfolio API listening on port ${port}. Admin password: ADMIN_PASSWORD or .data/admin-password (not logged).`));

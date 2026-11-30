@@ -1,5 +1,5 @@
 import {AccessError} from './access.mjs';
-import {forEachBuyerActivityDay,reportRange} from './activity.mjs';
+import {forEachBuyerActivityDay,reportRange,staffReportingIdentity} from './activity.mjs';
 import {isYourFirstHomeSlug} from '../shared/your-first-home.ts';
 import {activityPeriods,emptyActivityCounts} from '../shared/activity-overview.ts';
 
@@ -43,7 +43,7 @@ export async function activityOverview(state,visitorRepository,params,{now=Date.
   return {from:day(first+offset),to:day(first+end),previousFrom:day(prior+offset),previousTo:day(prior+end)};
  });
  const staff=(state.users||[]).map(user=>({
-  id:user.id,name:user.name,role:user.role,active:user.active,lastActivityAt:state.activity?.people?.[user.id]?.lastActivityAt||null,
+  ...staffReportingIdentity(user),lastActivityAt:state.activity?.people?.[user.id]?.lastActivityAt||null,
   savedPdfs:0,...comparison(),series:buckets.map(comparison),
  }));
  const people=new Map(staff.map(person=>[person.id,person]));

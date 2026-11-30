@@ -1,4 +1,5 @@
 import type {StaffRole} from './staff-roles.ts';
+import type {StaffOffice} from './staff-offices.ts';
 
 export const activityPeriods = [7, 30, 90] as const;
 export type ActivityPeriod = (typeof activityPeriods)[number];
@@ -22,6 +23,7 @@ export type ActivityStaff = ActivityComparison & {
   id: string;
   name: string;
   role: StaffRole;
+  office?: StaffOffice | null;
   active: boolean;
   lastActivityAt: string | null;
   savedPdfs: number;

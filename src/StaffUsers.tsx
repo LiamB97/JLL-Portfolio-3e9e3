@@ -1,10 +1,12 @@
 import {useEffect, useState} from 'react';
 import {Copy, KeyRound, UserPlus} from 'lucide-react';
 import {staffRoleLabels, type StaffRole} from '../shared/staff-roles';
+import type {StaffOffice} from '../shared/staff-offices';
 import Modal from './Modal';
+import StaffOfficeOptions from './StaffOfficeOptions';
 import type {StaffUser, StaffRequest} from './staff-types';
 
-interface Invitation {id: string; name: string; email: string; role: StaffRole; expiresAt: number}
+interface Invitation {id: string; name: string; email: string; role: StaffRole; expiresAt: number; office?: StaffOffice | null}
 interface ResetLink {user: StaffUser; href: string}
 
 export default function StaffUsers({request, current}: {request: StaffRequest; current: StaffUser}) {
@@ -13,6 +15,7 @@ export default function StaffUsers({request, current}: {request: StaffRequest; c
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('broker');
+  const [office, setOffice] = useState('');
   const [link, setLink] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -48,11 +51,11 @@ export default function StaffUsers({request, current}: {request: StaffRequest; c
     });
   }
 
-  async function updateAccount(user: StaffUser, changes: {active: boolean} | {role: string}) {
+  async function updateAccount(user: StaffUser, changes: {active: boolean} | {role: string} | {office: string | null}) {
     const saved: StaffUser = await request('users/' + encodeURIComponent(user.id), changes);
     setUsers(previous => previous.map(account => account.id === saved.id ? saved : account));
     await refresh();
-    setMessage('active' in changes ? (saved.active ? 'Access enabled.' : 'Access disabled.') :
+    setMessage('office' in changes ? 'Reporting office updated.' : 'active' in changes ? (saved.active ? 'Access enabled.' : 'Access disabled.') :
       'Role updated. This colleague must sign in again.');
     setAccessTarget(null);
   }
@@ -67,7 +70,7 @@ export default function StaffUsers({request, current}: {request: StaffRequest; c
       <form className="admin-panel" onSubmit={event => {
         event.preventDefault();
         void run(async () => {
-          const result = await request('users/invite', {name, email, role});
+          const result = await request('users/invite', {name, email, role, ...(isAdmin && office && {office})});
           setLink(location.origin + '/#invite=' + encodeURIComponent(result.token));
           await refresh();
           setMessage('Invitation created. Copy the private link and send it to this colleague. It expires in seven days.');
@@ -79,6 +82,9 @@ export default function StaffUsers({request, current}: {request: StaffRequest; c
         <label>Role<select aria-label="Invitation role" value={role} onChange={event => setRole(event.target.value)}>
           {inviteRoles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
+        {isAdmin && <label>Reporting office<select aria-label="Invitation office" value={office} onChange={event => setOffice(event.target.value)}>
+          <StaffOfficeOptions/>
+        </select></label>}
         <button className="primary" disabled={busy}>Create invitation link</button>
         <p>Send the invitation link privately to your colleague.</p>
         {link && <div className="collection-share">
@@ -102,6 +108,10 @@ export default function StaffUsers({request, current}: {request: StaffRequest; c
                 onChange={event => {const value = event.target.value; void run(() => updateAccount(user, {role: value}));}}>
                 {inviteRoles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select></label>
+              <label>Office<select aria-label={'Office for ' + user.name} disabled={busy} value={user.office ?? ''}
+                onChange={event => {const value = event.target.value; void run(() => updateAccount(user, {office:value || null}));}}>
+                <StaffOfficeOptions/>
+              </select></label>
               {user.active && <button type="button" disabled={busy} aria-label={'Reset password for ' + user.name}
                 onClick={() => resetPassword(user)}><KeyRound size={15} aria-hidden="true"/> Reset password</button>}
               <button type="button" disabled={busy || lastAdmin} aria-label={(user.active ? 'Disable' : 'Enable') + ' access for ' + user.name}
@@ -117,6 +127,17 @@ export default function StaffUsers({request, current}: {request: StaffRequest; c
       {invitations.map(invitation => <div className="staff-user" key={invitation.id}>
         <div><strong>{invitation.name}</strong><span>{invitation.email} · {staffRoleLabels[invitation.role]}</span>
           <small>Expires {new Date(invitation.expiresAt).toLocaleDateString('en-GB')}</small></div>
+        {isAdmin && <label>Office<select aria-label={'Office for ' + invitation.name + ' invitation'} disabled={busy} value={invitation.office ?? ''}
+          onChange={event => {
+            const value = event.target.value;
+            void run(async () => {
+              await request('invites/' + encodeURIComponent(invitation.id) + '/office', {office:value || null});
+              await refresh();
+              setMessage('Invitation office updated.');
+            });
+          }}>
+          <StaffOfficeOptions/>
+        </select></label>}
         <button type="button" disabled={busy} onClick={() => void run(async () => {
           await request('invites/' + invitation.id, undefined, 'DELETE');
           await refresh();

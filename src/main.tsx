@@ -44,6 +44,9 @@ import {track,setAnalyticsContext,setCurrentDevelopment} from './analytics';
 
 const narrowViewport = '(max-width: 760px)';
 const embedRequested=isYourFirstHomeEmbed();
+const budgetStep=100_000;
+const budgetMinimum=300_000;
+const budgetLimits=Array.from({length:(5_000_000-budgetMinimum)/budgetStep+1},(_,index)=>budgetMinimum+index*budgetStep);
 
 function App() {
   const {t,language,setCollectionLanguage}=useLocale();
@@ -195,7 +198,7 @@ function App() {
 
           {collection&&<section className="filter-collection-context"><strong><Star size={16}/>{collection.title}</strong><p>{featuredIds.length} {t('featured developments · Picked by')} {collection.brokerName}</p></section>}<div className="explorer-filter-fields"><label>{t("London region")}<select aria-label={t("London region")} value={region} onChange={e=>{setRegion(e.target.value);track('filter_apply',{filter_kind:'region'});}}><option value="">{t("All London")}</option>{['Prime central',...regions].map(r=><option key={r} value={r}>{t(r)}</option>)}</select></label><label>{t("Near an area")}<select aria-label={t("Near an area")} value={area} onChange={e=>{setArea(e.target.value);track('filter_apply',{filter_kind:'area'});}}><option value="">{t("All areas")}</option>{areas.map(a=><option key={a.name}>{a.name}</option>)}</select></label>
             <label>{t("Bedrooms")}<select aria-label={t("Bedrooms")} value={beds} onChange={e => {setBeds(e.target.value);track('filter_apply',{filter_kind:'bedrooms'});}}><option value="">{t("Any bedrooms")}</option><option value="0">{t("Studio")}</option>{[1,2,3,4].map(n => <option key={n} value={n}>{t('{count} bedrooms',{count:n})}</option>)}</select></label>
-            <label>{t('Budget (starting price)')}<select aria-label={t('Budget (starting price)')} value={budget} onChange={e=>{setBudget(e.target.value);track('filter_apply',{filter_kind:'budget'});}}><option value="">{t('Any price')}</option>{[500000,750000,1000000,1500000,2000000,3000000,5000000].map(n=><option key={n} value={n}>{t('Up to {price}',{price:money(n)})}</option>)}</select></label>
+            <label>{t('Budget (starting price)')}<select aria-label={t('Budget (starting price)')} value={budget} onChange={e=>{setBudget(e.target.value);track('filter_apply',{filter_kind:'budget'});}}><option value="">{t('Any price')}</option>{budgetLimits.map(n=><option key={n} value={n}>{t('Up to {price}',{price:money(n)})}</option>)}</select></label>
           </div><div className="discovery-filter-checks"><label><input type="checkbox" checked={favouritesOnly} onChange={e=>{setFavouritesOnly(e.target.checked);if(e.target.checked)setShowFavouriteHighlights(true);setSelected(null);}}/><span>{t('Show favourites only')} ({visibleFavourites.length})</span></label>{collection&&!collectionOnly&&<label><input type="checkbox" checked={featuredOnly} onChange={e=>{setFeaturedOnly(e.target.checked);if(e.target.checked)setHighlightsEnabled(true);}}/><span>{t('Show featured only')}</span></label>}</div>
           <p className="area-filter-note">{t("Areas show developments within 2 km of the named centre. Regions are approximate geographic sectors.")}</p>
         </Modal>}

@@ -2,6 +2,8 @@ import {useEffect, useState, type ReactNode} from 'react';
 import {Activity, ArrowDown, ArrowRight, ArrowUp, ChartNoAxesColumnIncreasing, FolderOpen, Link2, MessageCircle, RefreshCw, UserMinus, UsersRound} from 'lucide-react';
 import {activityPeriods, type ActivityMetric, type ActivityOverview, type ActivityPeriod} from '../shared/activity-overview';
 import {staffRoleLabels} from '../shared/staff-roles';
+import {matchesStaffOffice, staffOfficeLabels} from '../shared/staff-offices';
+import StaffOfficeOptions from './StaffOfficeOptions';
 import ActivityTrend, {activityDates, activityMetric, formatActivityCount, metricLabels, type TrendMetric} from './ActivityTrend';
 import Modal from './Modal';
 import type {StaffRequest} from './staff-types';
@@ -71,6 +73,7 @@ export default function StaffInsights({request, viewerId, openReport}: {request:
   const [error, setError] = useState(false);
   const [person, setPerson] = useState('');
   const [roleScope, setRoleScope] = useState<RoleScope>('all');
+  const [officeScope, setOfficeScope] = useState('');
   const [excludedIds, setExcludedIds] = useState<string[]>([viewerId]);
   const [exclusionsOpen, setExclusionsOpen] = useState(false);
   const [metric, setMetric] = useState<TrendMetric>('visits');
@@ -91,7 +94,7 @@ export default function StaffInsights({request, viewerId, openReport}: {request:
 
   const team = report?.staff ?? [];
   const staffOptions = [...team].sort((a, b) => a.name.localeCompare(b.name));
-  const includedStaff = staffOptions.filter(user => !excludedIds.includes(user.id) &&
+  const includedStaff = staffOptions.filter(user => !excludedIds.includes(user.id) && matchesStaffOffice(user.office, officeScope) &&
     (roleScope === 'all' || user.role === roleScope || (roleScope === 'both' && (user.role === 'broker' || user.role === 'broker_admin'))));
   const staff = person ? includedStaff.filter(user => user.id === person) : includedStaff;
   const staffIds = new Set(staff.map(user => user.id));
@@ -138,6 +141,11 @@ export default function StaffInsights({request, viewerId, openReport}: {request:
       </div>
     </header>
     {team.length > 0 && <div className="insights-controls insights-filters" role="group" aria-label="Activity staff filters">
+      <select aria-label="Reporting office" value={officeScope} onChange={event => {
+        setOfficeScope(event.target.value);
+        setPerson('');
+        setInspection(null);
+      }}><StaffOfficeOptions filter/></select>
       <select aria-label="Staff role" value={roleScope} onChange={event => {
         setRoleScope(event.target.value as RoleScope);
         setPerson('');
@@ -203,7 +211,7 @@ export default function StaffInsights({request, viewerId, openReport}: {request:
             {rankMetrics.map(value => <option key={value} value={value}>{metricLabels[value]}</option>)}
           </select>}>
           <RankedList rows={leaderboard.map(user => ({
-            id: user.id, label: user.name, detail: staffRoleLabels[user.role] + (!user.active ? ' · Disabled' : ''),
+            id: user.id, label: user.name, detail: [staffRoleLabels[user.role], user.office && staffOfficeLabels[user.office], !user.active && 'Disabled'].filter(Boolean).join(' · '),
             value: user.current[rank], selected: user.id === person, onSelect: () => setPerson(user.id === person ? '' : user.id),
           }))} empty="No staff recorded activity for this measure in the period." itemLabel={metricLabels[rank].toLowerCase()}/>
         </InsightPanel>
@@ -228,7 +236,8 @@ export default function StaffInsights({request, viewerId, openReport}: {request:
       <footer className="insights-footer">
         <div className="insights-footnotes">
           <p>{formatActivityCount(savedPdfs)} saved {savedPdfs === 1 ? 'PDF' : 'PDFs'} now
-            {!person && roleScope === 'all' && excludedCount === 0 && <> · {formatActivityCount(report.generalVisits)} visits to links without a broker in this period</>}</p>
+            {!person && !officeScope && roleScope === 'all' && excludedCount === 0 && <> · {formatActivityCount(report.generalVisits)} visits to links without a broker in this period</>}</p>
+          {officeScope && <p>Office totals use each colleague’s current reporting office.</p>}
           <details><summary>How activity is counted</summary>
             <p>Active days count the dates on which staff used the workspace. Buyer visits include repeat visits from people who accepted analytics. WhatsApp counts measure button clicks. Collection picks and PDFs reflect what’s saved today.</p>
             <p>{report.startedAt ? 'Recording began ' + activityDates(report.startedAt, report.startedAt, true) + '. ' : 'Tracking starts when activity is recorded. '}

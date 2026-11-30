@@ -1,10 +1,26 @@
-import {canManagePortfolioStock,canReviewDevelopments} from '../shared/staff-roles.ts';
+import {canManagePortfolioStock,canReviewDevelopments,canViewTeamActivity} from '../shared/staff-roles.ts';
 
 export function staffGuide(role) {
  const stock = canManagePortfolioStock(role);
+ const activityChapter = {id:'activity',title:'Review team activity',steps:[
+  'Team activity reports sign-ins, last activity, link copies, share-button clicks, collection changes and stock activity.',
+  'Filter by date, colleague, role or reporting office. APAC combines the five APAC offices. UK totals include UK APAC, which can also be selected on its own.',
+  'Compare periods, review the activity timeline and export a summary or timeline CSV.',
+  'Buyer visits, views, favourites and WhatsApp clicks are anonymous counts recorded after analytics consent.'
+ ]};
+ if(role === 'portfolio_lead') return {
+  title: 'Portfolio lead guide', role,
+  chapters:[activityChapter,{id:'reviews',title:'Check development review progress',steps:[
+   'Open Development reviews to see all assigned developments, the responsible staff and the next review dates.',
+   'Use Website stock updates to see website scan history and compare values awaiting a decision.',
+   'Share corrections with the assigned reviewer or a stock manager.'
+  ]}],
+  faqs:[{id:'offices',question:'How do I report on UK APAC separately?',answer:'Select UK APAC in Reporting office. Select UK including UK APAC to see the combined UK figures, or APAC to combine the five regional offices.'}]
+ };
  const reviewChapter = {id:'reviews',title:'Keep assigned development reviews current',steps:[
   'Open Development reviews from Overview or the sidebar. Use View development to check the published description, pricing and availability.',
-  'Use Bedroom prices to enter confirmed prices. Leave an unconfirmed price blank or choose Remove type when that bedroom option is no longer offered. Save bedroom changes to update the published listing.',
+  'Use Bedroom prices to enter confirmed prices. Choose Add bedroom type for options such as Studio, or Remove type when an option is no longer offered. Save bedroom changes to update the published listing.',
+  'Website stock updates shows the daily scan results and any differences awaiting review. Choose Keep manual value or Use website value.',
   stock ? 'Make other stock edits in Developments.' : 'Send corrections to descriptions, images or availability to an Admin or Broker admin.',
   'Select Confirm details once the published information is correct. This starts a new 14-day period for your assignment. Other reviewers on the same development have their own review dates.',
   'Check due dates in the workspace. Email reminders require configured sender details.',
@@ -65,7 +81,7 @@ export function staffGuide(role) {
     stock ? 'Admins and Broker admins manage the homes, local authorities, team WhatsApp number and optional password in Your First Home. Only selected developments with a recorded price within their local cap are shown. Save shared collection updates everyone’s existing link.' : 'Ask an Admin or Broker admin to change homes, the team contact or password settings. Share this managed collection rather than creating separate campaign copies.'
    ]},
    ...(canReviewDevelopments(role) ? [reviewChapter] : role === 'admin' ? [{id:'reviews',title:'Assign development reviews',steps:[
-    'Open Review assignments under Portfolio stock. Choose a development, region and the Broker admins or Development consultants responsible for it.',
+    'Open Review assignments under Portfolio stock. Choose a development, region and the staff responsible for its review.',
     'Several people can review the same development. Each reviewer confirms their own review. Check email delivery status on the assignment page.',
    ]}] : []),
    ...(stock ? [
@@ -82,16 +98,16 @@ export function staffGuide(role) {
      'Choose a suitable cover, check media permissions and watermarks, Save draft or Preview as buyer. Review update to existing preserves the ID, buyer links and collection references. Confirm the review checkbox before publishing.'
     ]},
     {id:'refresh',title:'Review website updates',steps:[
-     'Refresh JLL website stock checks website-managed developments. Automatic refresh also runs every six hours. Manual additions and field edits are preserved.',
+     'Refresh JLL website stock checks website-managed developments. The automatic scan runs daily at 6 a.m. UK time. Website scan history explains what changed, what was kept and which values need review.',
      'Website changes needing review compares saved and website values. Check each change before keeping the manual value or accepting the incoming value. Bedroom prices are not replaced with a development-wide price.',
      'Missing website listings remain for review; deleted website records may return. Check with the responsible colleague before withdrawing shared stock.'
     ]}
    ] : [{id:'permissions',title:'Know your Broker access',steps:[
     'Brokers manage their own profile, collections, collection passwords and saved brochures, share Your First Home and invite new regular Brokers.',
-    'Stock editing, imports, drafts and publishing are for Admins and Broker admins. Admins control portfolio-wide access, instructed-only settings, roles, review assignments and reporting.'
+    'Admins and Broker admins manage stock. Admins control portfolio-wide access, instructed-only settings, roles and review assignments.'
    ]}]),
    {id:'people',title:'Invitations and account access',steps:[
-    role === 'admin' ? 'In People & roles, invite colleagues as Broker, Broker admin, Development consultant or Admin. Under Staff accounts, choose Reset password to create a private link. Send it to the colleague so they can choose their own password. The link can be used once and expires after 24 hours.' : 'Invite brokers creates an invitation for a new regular Broker. Only Admins can reset existing accounts or assign other roles.',
+    role === 'admin' ? 'In People & roles, choose a role and reporting office for new staff. Under Staff accounts, choose Reset password to create a private link. Send it to the colleague so they can choose their own password. The link can be used once and expires after 24 hours.' : 'Invite brokers creates an invitation for a new regular Broker. Only Admins can reset existing accounts or assign other roles.',
     'Each named invitation requires its matching email, can be used once, expires after seven days and can be revoked. The app does not email invitations automatically.',
     'Use your own account and keep staff activation and reset links private. Disabling access signs that colleague out and pauses their personal portfolio and collection links. At least one Admin must stay active. Ask an Admin for a reset link if you forget your sign-in password.'
    ]},
@@ -102,18 +118,13 @@ export function staffGuide(role) {
      'Replace password invalidates the previous buyer password. Collection passwords are managed separately in their editor. A collection password unlocks only selected homes when the full portfolio is protected.',
      'Buyer controls do not change staff roles or sign-in passwords. Check buyer previews after changing access or visibility settings.'
     ]},
-    {id:'activity',title:'Review team activity',steps:[
-     'Team activity reports sign-ins, last activity, link copies, share-button clicks, collection changes and stock activity separately from Google Analytics.',
-     'Filter dates, staff or current role, compare the previous period, inspect a colleague’s breakdown and export summary or timeline CSV files.',
-     'Buyer visits, views, favourites and WhatsApp clicks are anonymous counts recorded after analytics consent. They do not identify individual buyers or who forwarded a link.',
-     'Link copies, WhatsApp clicks or opened email drafts do not confirm messages, enquiries or sales. Earlier unrecorded activity is unavailable.'
-    ]},
     {id:'analytics',title:'Configure optional analytics',steps:[
      'Analytics connects a Google Analytics 4 Web stream using its public G-… Measurement ID. Use the JLL portfolio address for the stream. No API secret or redeploy is needed.',
      'Switch Enhanced measurement off in the GA4 stream before enabling selected events. Visitors accept or decline analytics and can change their choice in Preferences.',
      'Realtime checks setup. Standard reports may take 24–48 hours; visitors who decline or block analytics are excluded. Staff and invitation pages are excluded from Google Analytics.'
     ]}
-   ] : [])
+   ] : []),
+   ...(canViewTeamActivity(role) ? [activityChapter] : [])
   ],
   faqs: [
    {id:'sign-in',question:'Where do I sign in, and do I need a new account for the JLL domain?',answer:'Use https://digitalportfolio.live.jll.com/#admin. Existing accounts and passwords still work. New staff activate their own invitation with the matching email, a password of at least 12 characters and an international WhatsApp number. Ask an Admin for a password reset link if you forget your password.'},

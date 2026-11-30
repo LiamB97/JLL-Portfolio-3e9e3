@@ -1,13 +1,130 @@
-import {useState} from 'react';
-import type {Development} from './types';
+import {useEffect, useRef, useState} from 'react';
+import {sourceFieldName as fieldName} from '../shared/source-review';
 import type {StaffRequest} from './staff-types';
-interface Difference {field:string;current:unknown;website:unknown;version:string;detectedAt:string}
-const labels:Record<string,string>={priceFrom:'Development starting price',unitPrices:'Bedroom starting prices',bedrooms:'Bedroom options',images:'Photography',description:'Description',amenities:'Key features',lat:'Latitude',lng:'Longitude'};
-const display=(value:unknown)=>Array.isArray(value)?value.join('\n'):value&&typeof value==='object'?JSON.stringify(value,null,2):String(value??'Not supplied');
-export default function SourceReview({items,request,onChange}:{items:Development[];request:StaffRequest;onChange:()=>Promise<void>}){
- const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
- const changed=items.map(d=>({...d,changes:Object.values((d as Development&{_refreshConflicts?:Record<string,Difference>})._refreshConflicts||{})})).filter(d=>d.changes.length);
- if(!changed.length)return null;
- async function resolve(id:string,d:Difference,choice:string){setBusy(true);setMessage('');try{await request('source-review',{id,field:d.field,choice,version:d.version});await onChange();setMessage(choice==='keep'?'Manual value kept. This same website value will not be flagged again.':'Website value accepted.');}catch(e){setMessage(e instanceof Error?e.message:'Unable to save the review.');}finally{setBusy(false);}}
- return <section className="admin-panel source-review"><h2>Website changes needing review · {changed.length}</h2><p>These records were edited by your team. Your manual values remain live until you choose otherwise. Where older edits have no field history, all differences are shown for safety.</p>{message&&<p role="status">{message}</p>}{changed.map(d=><details key={d.id}><summary>{d.name} · {d.changes.length} differences</summary>{d.changes.map(change=><section className="source-difference" key={change.field}><h3>{labels[change.field]||change.field}</h3><div className="source-value-grid"><div><strong>Live manual value</strong><pre>{display(change.current)}</pre></div><div><strong>Latest website value</strong><pre>{display(change.website)}</pre></div></div><div className="action-row"><button disabled={busy} className="primary" onClick={()=>void resolve(d.id,change,'keep')}>Keep manual value</button><button disabled={busy} onClick={()=>void resolve(d.id,change,'website')}>Use website value</button></div></section>)}</details>)}</section>;
+
+type Difference = {field: string; current: unknown; website: unknown; version: string};
+type ScanChange = {id: string; name: string} & (
+  {kind: 'added' | 'missing'} | {kind: 'matched'; updated: string[]; review: string[]; keptPhotos: boolean}
+);
+type Scan = {
+  at: string; trigger: 'manual' | 'scheduled'; status: 'completed' | 'failed' | 'superseded';
+  imported?: number; skipped?: number; note?: string; changes: ScanChange[];
+  emailDelivery?: 'sent' | 'pending' | 'unconfirmed';
+};
+type Report = {changes: {id: string; name: string; fields: Difference[]}[]; runs: Scan[]; emailConfigured?: boolean};
+const deliveryLabels = {
+  sent: 'Update email submitted for delivery.',
+  pending: 'Update email pending.',
+  unconfirmed: 'Update email delivery unconfirmed.',
+};
+const scanDate = new Intl.DateTimeFormat('en-GB', {dateStyle:'medium', timeStyle:'short', timeZone:'Europe/London'});
+const display = (value: unknown) => Array.isArray(value) ? value.join('\n') || 'Not supplied' :
+  value && typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value ?? 'Not supplied');
+
+function ScanResult({change}: {change: ScanChange}) {
+  return <li><strong>{change.name}</strong>{change.kind === 'added' ? ' — Added from a new website listing.' :
+    change.kind === 'missing' ? ' — Kept in portfolio stock because it was absent from the website scan.' : 'updated' in change && <ul>
+      {change.updated.length > 0 && <li>Updated {change.updated.map(fieldName).join(', ')} from the website.</li>}
+      {change.review.length > 0 && <li>Kept manual values for {change.review.map(fieldName).join(', ')}. A reviewer can decide which values to keep.</li>}
+      {change.keptPhotos && <li>Kept existing photography because the website supplied no images.</li>}
+    </ul>}</li>;
+}
+
+export default function SourceReview({refreshKey,request,onChange,canResolve=true}: {
+  refreshKey: unknown; request: StaffRequest; onChange: () => Promise<void>; canResolve?: boolean;
+}) {
+  const [report, setReport] = useState<Report | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [additionalEmail, setAdditionalEmail] = useState('');
+  const [sendingExamples, setSendingExamples] = useState(false);
+  const [exampleMessage, setExampleMessage] = useState('');
+  const exampleRequest = useRef<{email: string; id: string} | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    request('source-review', undefined, 'GET')
+      .then(value => {if (current) setReport(value);})
+      .catch(error => {if (current) setMessage(error.message);});
+    return () => {current = false;};
+  }, [request, refreshKey]);
+
+  async function resolve(id: string, difference: Difference, choice: 'keep' | 'website') {
+    setBusy(true);
+    setMessage('');
+    try {
+      await request('source-review', {id, field:difference.field, choice, version:difference.version});
+      setReport(await request('source-review', undefined, 'GET'));
+      setMessage(choice === 'keep' ? 'Manual value kept. The same website value stays resolved.' : 'Website value accepted.');
+      await onChange();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to save the review.');
+    } finally {setBusy(false);}
+  }
+
+  async function sendExamples() {
+    const email = additionalEmail.trim();
+    if (exampleRequest.current?.email !== email) exampleRequest.current = {email, id: crypto.randomUUID()};
+    setSendingExamples(true);
+    setExampleMessage('');
+    try {
+      const {sent} = await request('stock-email/examples', {additionalEmail:email, requestId:exampleRequest.current.id});
+      setExampleMessage(`${sent} example emails submitted for delivery.`);
+      exampleRequest.current = null;
+    } catch (error) {
+      setExampleMessage(error instanceof Error ? error.message : 'Could not send the example emails.');
+    } finally {setSendingExamples(false);}
+  }
+
+  const awaitingReview = report?.changes ?? [];
+  return <section className="admin-panel source-review">
+    <h2>Website stock updates</h2>
+    <p>Compare website changes with the live portfolio. Manual values stay live until a reviewer accepts the website value.</p>
+    {message && <p role="status">{message}</p>}
+    {report?.emailConfigured !== undefined && <details>
+      <summary>Send example stock emails</summary>
+      {report.emailConfigured ? <form onSubmit={event => {event.preventDefault(); void sendExamples();}}>
+        <p>Send a website scan example and a staff stock change example to the stock alert address.</p>
+        <label>Additional recipient <input type="email" value={additionalEmail} maxLength={254}
+          onChange={event => setAdditionalEmail(event.target.value)}/></label>
+        <button type="submit" disabled={sendingExamples}>{sendingExamples ? 'Sending…' : 'Send example emails'}</button>
+        {exampleMessage && <p role="status">{exampleMessage}</p>}
+      </form> : <p>Stock email delivery is awaiting configuration.</p>}
+    </details>}
+    {report && <>
+      <h3>Needs review ({awaitingReview.length})</h3>
+      {!awaitingReview.length && <p>No website differences awaiting review.</p>}
+      {awaitingReview.map(development => <details key={development.id}>
+        <summary>{development.name} · {development.fields.length} {development.fields.length === 1 ? 'difference' : 'differences'}</summary>
+        {development.fields.map(change => <section className="source-difference" key={change.field}>
+          <h4>{fieldName(change.field)}</h4>
+          <div className="source-value-grid">
+            <div><strong>Live manual value</strong><pre>{display(change.current)}</pre></div>
+            <div><strong>Latest website value</strong><pre>{display(change.website)}</pre></div>
+          </div>
+          {change.field === 'bedrooms' && <p>Using the website options also clears prices for any bedroom types it removes.</p>}
+          {canResolve && <div className="action-row">
+            <button type="button" disabled={busy} className="primary" onClick={() => void resolve(development.id, change, 'keep')}>Keep manual value</button>
+            <button type="button" disabled={busy} onClick={() => void resolve(development.id, change, 'website')}>Use website value</button>
+          </div>}
+        </section>)}
+      </details>)}
+      <details>
+        <summary>Website scan history{report.runs.length > 0 && ' · Last scan ' + scanDate.format(new Date(report.runs[0].at))}</summary>
+        {!report.runs.length && <p>Scan results will appear after the next refresh.</p>}
+        {report.runs.map((run, index) => <details key={run.at + index} className="source-scan">
+          <summary>{scanDate.format(new Date(run.at))} · {run.trigger === 'scheduled' ? 'Daily scan' : 'Manual scan'} · {
+            run.status === 'completed' ? run.changes.length + (run.changes.length === 1 ? ' development' : ' developments') :
+              run.status === 'failed' ? 'Could not read website' : 'Newer scan already applied'
+          }</summary>
+          {run.status === 'completed' ? <>
+            {run.imported !== undefined && <p>{run.imported} website listings checked{run.skipped ? ' · ' + run.skipped + ' skipped by listing checks' : ''}</p>}
+            {run.emailDelivery && <p>{deliveryLabels[run.emailDelivery]}</p>}
+            {run.changes.length ? <ul>{run.changes.map(change => <ScanResult key={change.id} change={change}/>)}</ul> :
+              <p>The scan found no updates or review items for these developments.</p>}
+          </> : <p>{run.note ?? 'The portfolio kept its existing stock.'}</p>}
+        </details>)}
+      </details>
+    </>}
+  </section>;
 }

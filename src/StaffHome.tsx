@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react';
 import {ArrowRight, ArrowUpRight, ClipboardCheck, Copy, FileText, FolderOpen, Link, LockKeyhole} from 'lucide-react';
-import {canReviewDevelopments, canUseBuyerTools} from '../shared/staff-roles';
+import {canReviewDevelopments, canUseBuyerTools, canViewTeamActivity} from '../shared/staff-roles';
 import {personalPortfolioLink} from './sharing';
 import type {ReviewWorkspace} from './StaffDevelopmentReviews';
 import {YourFirstHomeShortcut} from './StaffYourFirstHome';
@@ -30,7 +30,7 @@ export default function StaffHome({user, navigate, request}: {
       void request('development-reviews', undefined, 'GET').then((data: ReviewWorkspace) => {
         if (!active) return;
         setReviewError(false);
-        setReviews([...data.reviews].sort((a, b) =>
+        setReviews(data.reviews.filter(review => review.assigneeId === user.id).sort((a, b) =>
           a.nextReminderAt - b.nextReminderAt || a.development.name.localeCompare(b.development.name)));
       }).catch(() => {if (active) setReviewError(true);});
     }
@@ -58,7 +58,7 @@ export default function StaffHome({user, navigate, request}: {
 
   return <section className="staff-section staff-home">
     <header className="workspace-home-heading"><h1>Overview</h1></header>
-    {user.role === 'admin' && <StaffInsights key={user.id} viewerId={user.id} request={request} openReport={() => navigate('activity')}/>}
+    {canViewTeamActivity(user.role) && <StaffInsights key={user.id} viewerId={user.id} request={request} openReport={() => navigate('activity')}/>}
     <div className={buyerTools ? 'workspace-home-grid' : 'workspace-home-grid workspace-home-grid-reviews'}>
       <div className="workspace-work">
         {buyerTools && <section className="workspace-creation" aria-labelledby="workspace-tools-title">

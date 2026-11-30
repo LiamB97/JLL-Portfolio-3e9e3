@@ -35,7 +35,11 @@ test('rendered buyer enquiries preserve attribution and broker screens start wit
   assert.equal(preferences('label select').length,2);assert.equal(preferences('.preferences-panel').length,0);
   const Activity=(await server.ssrLoadModule('/src/StaffActivity.tsx')).default;
   const activity=load(renderToStaticMarkup(createElement(Activity,{request:async()=>[]})));
-  assert.equal(activity('.activity-filters input[type=date]').length,2);assert.equal(activity('.activity-filters label').length,6);assert.equal(activity('.activity-advanced[open]').length,0);assert.equal(activity('.activity-advanced label').length,3);
+  assert.equal(activity('.activity-filters input[type=date]').length,2);
+  assert.equal(activity('.activity-filters label').length,7);
+  assert.equal(activity('.activity-advanced[open]').length,0);
+  assert.equal(activity('.activity-advanced label').length,4);
+  assert.equal(activity('select[aria-label="Reporting office"] option[value="uk-apac"]').text(),'UK APAC');
   const Detail=(await server.ssrLoadModule('/src/Detail.tsx')).default;
   const base={d:seed.developments[0],stations:[],network:null,saved:false,toggleFavourite(){},close(){}};
   const broker={name:'Test Broker',slug:'owner-link',whatsapp:'+447900000001',photo:'data:image/jpeg;base64,cGhvdG8='};

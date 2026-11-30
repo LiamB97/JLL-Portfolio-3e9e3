@@ -51,7 +51,7 @@ If a new Netlify project is unavoidable, treat this as a separate data migration
 - Publish: `dist`; Functions: `netlify/functions`.
 - The local build plugin prepares source candidates without publishing them or placing them in `dist`.
 - API routing and response headers are defined in `netlify.toml`.
-- Stock refresh: scheduled function `refresh-stock`, every six hours.
+- The `refresh-stock` function checks the JLL website daily at 6 a.m. UK time, including during BST. Website stock updates shows the 30 most recent scan results. Configure stock update email in the production Functions environment. See [daily stock update configuration](../README.md#daily-website-stock-update).
 - Keep `ADMIN_PASSWORD` configured as a server-side Functions secret. After owner setup, staff use their individual account passwords. Do not reset/rebootstrap production to transfer hosting.
 - Netlify injects its own Blobs context for deployed functions. Do not hard-code a personal token or old Site ID into the application.
 - Image URLs generally reference external JLL/developer media. Broker portraits are stored inside the private profile data. Saved brochure settings are in portfolio metadata; saved PDFs and the shared cover image are in the separate jll-brochure-files store. Preserve both when transferring the project.

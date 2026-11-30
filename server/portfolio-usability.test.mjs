@@ -50,12 +50,13 @@ test('broker navigation exposes buyer tasks while stock and account administrati
  assert.ok(!ids('broker_admin').includes('buyer-access'));
  assert.ok(!ids('broker').includes('reviews'));
  assert.ok(ids('broker_admin').includes('reviews'));
+ assert.deepEqual(ids('portfolio_lead'),['home','reviews','profile','activity','guide']);
  assert.deepEqual(ids('development_consultant'),['home','reviews','profile','guide']);
  assert.ok(workspaceGroups('admin').some(group=>group.label==='Portfolio stock'&&group.items.some(item=>item.id==='reviews'&&item.label==='Review assignments')));
 });
 test('workspace deep links open permitted sections for the signed-in staff role',()=>{
  assert.equal(workspaceStartTab('?staff=buyer-access','admin'),'buyer-access');
- for(const role of ['broker','broker_admin']){
+ for(const role of ['broker','broker_admin','portfolio_lead']){
   assert.equal(workspaceStartTab('?staff=buyer-access',role),'home');
  }
  assert.equal(workspaceStartTab('?staff=reviews','broker'),'home');

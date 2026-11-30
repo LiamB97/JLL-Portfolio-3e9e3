@@ -1,6 +1,7 @@
 import {profileJpegSize,profilePhoto} from './profile-photo.mjs';
 import {isBuyerLanguage} from '../shared/buyer-language.ts';
 import {canManagePortfolioStock,canReviewDevelopments,canUseBuyerTools,isStaffRole} from '../shared/staff-roles.ts';
+import {isStaffOffice} from '../shared/staff-offices.ts';
 import {isYourFirstHomeSlug} from '../shared/your-first-home.ts';
 import {publicYourFirstHome} from './your-first-home.mjs';
 import transportNetwork from './data/tfl-network.json' with {type:'json'};
@@ -21,6 +22,7 @@ export const equal=(a,b)=>timingSafeEqual(Buffer.from(digest(a)),Buffer.from(dig
 function email(value){if(typeof value!=='string'||value.length>254||!/^\S+@\S+\.\S+$/.test(value.trim()))throw new AccessError('Enter a valid email address.');return value.trim().toLowerCase();}
 function name(value){if(typeof value!=='string'||!value.trim()||value.length>100)throw new AccessError('Enter a name of up to 100 characters.');return value.trim();}
 function role(value){if(!isStaffRole(value))throw new AccessError('Choose a valid staff role.');return value;}
+function staffOffice(value){if(value!==null&&!isStaffOffice(value))throw new AccessError('Choose a valid reporting office.');return value;}
 export function whatsappNumber(value){const number=String(value||'').trim().replace(/[ ()-]/g,'').replace(/^00/,'+');if(!/^\+[1-9]\d{7,14}$/.test(number))throw new AccessError('Enter your WhatsApp number with country code, for example +447900123456.');return number;}
 function password(value){if(typeof value!=='string'||value.length<12||value.length>128)throw new AccessError('Use a password of 12–128 characters.');return value;}
 async function passwordHash(value){const salt=randomBytes(16).toString('hex');const key=await scrypt(password(value),salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});return `scrypt-v1:${salt}:${key.toString('hex')}`;}
@@ -28,7 +30,7 @@ async function verify(value,stored){if(typeof value!=='string'||value.length>128
 function wechatContact(user) {
  return {...(user.wechatId && {wechatId:user.wechatId}), ...(user.wechatQr && {wechatQr:user.wechatQr})};
 }
-export function publicUser(u){return {id:u.id,name:u.name,email:u.email,role:u.role,active:u.active,createdAt:u.createdAt,whatsapp:u.whatsapp||'',shareSlug:u.shareSlug||'',photo:u.photo||'',jobTitle:u.jobTitle||'',...wechatContact(u)};}
+export function publicUser(u){return {id:u.id,name:u.name,email:u.email,role:u.role,active:u.active,createdAt:u.createdAt,whatsapp:u.whatsapp||'',shareSlug:u.shareSlug||'',photo:u.photo||'',jobTitle:u.jobTitle||'',office:u.office??null,...wechatContact(u)};}
 export function publicDevelopment(d){const {createdBy,updatedBy,importSource,...safe}=d;for(const key of Object.keys(safe))if(key.startsWith('_'))delete safe[key];return safe;}
 function init(s){for(const key of ['users','sessions','invites','collections','authFailures'])if(!Array.isArray(s[key]))s[key]=[];}
 function ownerGuard(s,u,nextRole,nextActive){if(u.role==='admin'&&u.active&&(nextRole!=='admin'||!nextActive)&&s.users.filter(x=>x.active&&x.role==='admin').length<=1)throw new AccessError('Keep at least one active administrator.');}
@@ -72,7 +74,7 @@ export function accessService(repository,bootstrapSecret,{now=Date.now}={}){
  }
  function current(s,actor){if(actor.legacy){if((s.users||[]).length)throw new AccessError('Sign in with your staff account.',401);return actor;}const u=(s.users||[]).find(x=>x.id===actor.id&&x.active),session=(s.sessions||[]).find(x=>x.userId===actor.id&&x.expiresAt>now()&&equal(x.tokenHash,digest(actor.token||'')));if(!u||!session)throw new AccessError('Your session has ended. Sign in again.',401);return {...actor,...publicUser(u)};}
  function csrf(request,actor){checkOrigin(request);if(!actor.legacy&&!equal(request.headers.get('x-csrf-token')||'',actor.csrf||''))throw new AccessError('Your session needs refreshing. Sign in again.',403);}
- function stock(actor){if(!canManagePortfolioStock(actor.role))throw new AccessError('Admin or Broker admin access is required to change developments.',403);}
+ function stock(actor){if(!canManagePortfolioStock(actor.role))throw new AccessError('Stock management access is required to change developments.',403);}
  function admin(actor){if(actor.role!=='admin')throw new AccessError('Administrator access is required.',403);}
  async function bootstrap(body){
   if(!bootstrapSecret||bootstrapSecret.length<12)throw new AccessError('First set ADMIN_PASSWORD in Netlify Functions environment variables and redeploy. Then create your owner account here.',503);
@@ -90,17 +92,47 @@ export function accessService(repository,bootstrapSecret,{now=Date.now}={}){
  }
  async function logout(actor){await repository.update(s=>{init(s);const acting=current(s,actor);recordStaff(s,acting,'logout',{now:now()});s.sessions=s.sessions.filter(x=>x.tokenHash!==digest(actor.token||''));});}
  async function users(actor){admin(actor);return (await repository.read()).users?.map(publicUser)||[];}
- async function invite(actor,body){if(actor.legacy)throw new AccessError('Create the owner account first.',409);const address=email(body.email),display=name(body.name),assigned=role(body.role||'broker');const token=randomBytes(32).toString('base64url');
-  const data=await repository.update(s=>{init(s);const acting=current(s,actor);const u=s.users.find(x=>x.email===address);if(acting.role!=='admin'&&(assigned!=='broker'||u||s.invites.some(x=>x.email===address&&x.expiresAt>now())))throw new AccessError('You may invite new regular brokers only. Ask an Admin to change roles or reset an account.',403);if(u)ownerGuard(s,u,assigned,true);s.invites=s.invites.filter(x=>x.email!==address&&x.expiresAt>now());const invitation={id:randomBytes(12).toString('hex'),tokenHash:digest(token),email:address,name:display,role:assigned,expiresAt:now()+INVITE_MS,createdBy:actor.id};s.invites.push(invitation);recordStaff(s,acting,'invite_create',{id:invitation.id,label:display,now:now()});return {id:invitation.id,email:address,name:display,role:assigned,expiresAt:invitation.expiresAt};});return {...data,token};
+ async function invite(actor,body){
+  if(actor.legacy)throw new AccessError('Create the owner account first.',409);
+  const address=email(body.email),display=name(body.name),assigned=role(body.role||'broker');
+  const office=body.office===undefined?undefined:staffOffice(body.office);
+  const token=randomBytes(32).toString('base64url');
+  const data=await repository.update(s=>{
+   init(s);
+   const acting=current(s,actor),u=s.users.find(x=>x.email===address);
+   if(office!==undefined)admin(acting);
+   if(acting.role!=='admin'&&(assigned!=='broker'||u||s.invites.some(x=>x.email===address&&x.expiresAt>now())))throw new AccessError('You may invite new regular brokers only. Ask an Admin to change roles or reset an account.',403);
+   if(u)ownerGuard(s,u,assigned,true);
+   s.invites=s.invites.filter(x=>x.email!==address&&x.expiresAt>now());
+   const invitation={id:randomBytes(12).toString('hex'),tokenHash:digest(token),email:address,name:display,role:assigned,expiresAt:now()+INVITE_MS,createdBy:actor.id,...(office!==undefined&&{office})};
+   s.invites.push(invitation);
+   recordStaff(s,acting,'invite_create',{id:invitation.id,label:display,now:now()});
+   return {id:invitation.id,email:address,name:display,role:assigned,expiresAt:invitation.expiresAt,office:office??null};
+  });
+  return {...data,token};
  }
  async function invites(actor){return ((await repository.read()).invites||[]).filter(x=>x.expiresAt>now()&&(actor.role==='admin'||x.createdBy===actor.id)).map(({tokenHash,_reviewDevelopments,...safe})=>safe);}
  async function revokeInvite(actor,id){return repository.update(s=>{init(s);const acting=current(s,actor);const invite=s.invites.find(x=>x.id===id);if(invite&&acting.role!=='admin'&&invite.createdBy!==actor.id)throw new AccessError('You can only revoke your own invitations.',403);const before=s.invites.length;s.invites=s.invites.filter(x=>x.id!==id);if(before===s.invites.length)throw new AccessError('Invitation not found.',404);recordStaff(s,acting,'invite_revoke',{id,now:now()});return {ok:true};});}
+ async function updateInviteOffice(actor,id,value){
+  admin(actor);
+  const office=staffOffice(value);
+  return repository.update(state=>{
+   const acting=current(state,actor);
+   admin(acting);
+   const invitation=(state.invites??[]).find(row=>row.id===id&&row.expiresAt>now());
+   if(!invitation)throw new AccessError('Invitation not found.',404);
+   invitation.office=office;
+   recordStaff(state,acting,'invite_update',{id,label:invitation.name,now:now()});
+   return {id,office};
+  });
+ }
  async function accept(body){
   if(typeof body.token!=='string'||body.token.length>100)throw new AccessError('This invitation is invalid or expired.',410);
   const hash=await passwordHash(body.password);return repository.update(s=>{init(s);const invitation=s.invites.find(x=>x.expiresAt>now()&&equal(x.tokenHash,digest(body.token)));const inviter=invitation&&s.users.find(x=>x.id===invitation.createdBy&&x.active);if(!invitation||!inviter||(inviter.role!=='admin'&&(invitation.role!=='broker'||s.users.some(x=>x.email===invitation.email))))throw new AccessError('This invitation is invalid or expired.',410);
    if(email(body.email)!==invitation.email)throw new AccessError('Use the email address your invitation was sent to.');
    const phone=canUseBuyerTools(invitation.role)?whatsappNumber(body.whatsapp):null;
    let u=s.users.find(x=>x.email===invitation.email);if(u){ownerGuard(s,u,invitation.role,true);u.passwordHash=hash;u.role=invitation.role;u.active=true;u.name=invitation.name;}else{u={id:randomBytes(12).toString('hex'),email:invitation.email,name:invitation.name,role:invitation.role,active:true,passwordHash:hash,createdAt:new Date(now()).toISOString()};s.users.push(u);}
+   if(invitation.office!==undefined)u.office=invitation.office;
    if(phone){u.whatsapp=phone;if(!u.shareSlug){u.shareSlug=randomBytes(12).toString('base64url');recordStaff(s,u,'personal_link_created',{now:now()});}}
    delete u._passwordReset;
    issueBrokerPassword(s,u,true);
@@ -187,6 +219,13 @@ export function accessService(repository,bootstrapSecret,{now=Date.now}={}){
    admin(acting);
    const user=state.users.find(user=>user.id===id);
    if(!user)throw new AccessError('User not found.',404);
+   if(body.office!==undefined){
+    user.office=staffOffice(body.office);
+    if(body.role===undefined&&body.active===undefined){
+     recordStaff(state,acting,'user_update',{id,label:user.name,now:now()});
+     return publicUser(user);
+    }
+   }
    const nextRole=body.role===undefined?user.role:role(body.role),active=body.active===undefined?user.active:body.active;
    if(typeof active!=='boolean')throw new AccessError('Choose whether the account is active.');
    ownerGuard(state,user,nextRole,active);
@@ -262,5 +301,5 @@ export function accessService(repository,bootstrapSecret,{now=Date.now}={}){
   return {slug:c.slug,title:c.title,transportDefaults:c.transportDefaults,brokerName:owner.name,broker:brokerCard(owner),
    ...(isBuyerLanguage(c.language)&&{language:c.language}),developmentIds:c.developmentIds.filter(id=>ids.has(id))};
  }
- return {status,authenticate,current,staffSession,csrf,admin,stock,bootstrap,login,logout,users,invite,invites,revokeInvite,accept,issuePasswordReset,resetPassword,updateUser,updateProfile,publicBroker,canEdit,collections,saveCollection,deleteCollection,deleteCollections,publicCollection};
+ return {status,authenticate,current,staffSession,csrf,admin,stock,bootstrap,login,logout,users,invite,invites,revokeInvite,updateInviteOffice,accept,issuePasswordReset,resetPassword,updateUser,updateProfile,publicBroker,canEdit,collections,saveCollection,deleteCollection,deleteCollections,publicCollection};
 }

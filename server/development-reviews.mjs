@@ -1,12 +1,13 @@
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {reviewRegions} from '../shared/development-review.ts';
-import {canReviewDevelopments} from '../shared/staff-roles.ts';
+import {canReviewDevelopments, canViewAllDevelopmentReviews} from '../shared/staff-roles.ts';
 import {priceFromAfterBedroomRemoval} from '../shared/pricing.ts';
 import {AccessError} from './access.mjs';
 import {recordStaff} from './activity.mjs';
 import {newDevelopmentReview, reviewInterval} from './development-review-record.mjs';
 import {validateUnitPrices} from './model.mjs';
+import {resendMailer} from './resend.mjs';
 import {markManualEdit} from './source-review.mjs';
 
 // Resend honours a request's idempotency key for 24 hours. Leave room for a slow invocation.
@@ -20,14 +21,15 @@ const summary = ({id, name, area, postcode, _reviewRegion}) => ({id, name, area,
 
 export function developmentReviewWorkspace(state, actor, emailConfigured) {
   const canAssign = actor.role === 'admin';
-  if (!canAssign && !canReviewDevelopments(actor.role)) {
-    throw new AccessError('Development reviews require Broker admin or Development consultant access.', 403);
+  const canViewAll = canViewAllDevelopmentReviews(actor.role);
+  if (!canViewAll && !canReviewDevelopments(actor.role)) {
+    throw new AccessError('Development review access is required.', 403);
   }
   const stock = developments(state);
   const consultants = state.users ?? [];
   const reviews = (state.developmentReviews ?? []).flatMap(review => {
     const development = stock.find(item => item.id === review.developmentId);
-    if (!development || (!canAssign && review.assigneeId !== actor.id)) return [];
+    if (!development || (!canViewAll && review.assigneeId !== actor.id)) return [];
     const assignee = consultants.find(user => user.id === review.assigneeId);
     return [{
       ...review,
@@ -39,6 +41,7 @@ export function developmentReviewWorkspace(state, actor, emailConfigured) {
   return {
     reviews,
     canAssign,
+    canViewAll,
     emailConfigured,
     developments: canAssign ? stock.map(summary) : [],
     consultants: canAssign ? activeReviewers(state).map(({id, name, email}) => ({id, name, email})) : [],
@@ -81,7 +84,7 @@ export function assignDevelopmentReview(state, body, now = Date.now()) {
 
 function assignedReview(state, actor, body) {
   if (!canReviewDevelopments(actor.role)) {
-    throw new AccessError('Development reviews require Broker admin or Development consultant access.', 403);
+    throw new AccessError('Development review access is required.', 403);
   }
   const reviews = (state.developmentReviews ?? []).filter(item => item.developmentId === body?.developmentId);
   const development = developments(state).find(item => item.id === body?.developmentId);
@@ -106,15 +109,21 @@ export function saveDevelopmentReviewPrices(state, actor, body) {
       removed.some(beds => !development.bedrooms.includes(beds))) {
     throw new AccessError('Choose existing bedroom types to remove.');
   }
-  const bedrooms = development.bedrooms.filter(beds => !removed.includes(beds));
-  if (!bedrooms.length && removed.length) throw new AccessError('Keep at least one bedroom type on the listing.');
+  const added = body.addBedrooms === undefined ? [] : body.addBedrooms;
+  if (!Array.isArray(added) || added.length > 11 || new Set(added).size !== added.length ||
+      added.some(beds => !Number.isInteger(beds) || beds < 0 || beds > 10 || development.bedrooms.includes(beds))) {
+    throw new AccessError('Choose additional bedroom types from Studio to 10 bedrooms.');
+  }
+  const bedrooms = [...development.bedrooms.filter(beds => !removed.includes(beds)), ...added];
+  if (!bedrooms.length) throw new AccessError('Keep at least one bedroom type on the listing.');
+  if (added.length) bedrooms.sort((a, b) => a - b);
   let unitPrices;
   try {
     unitPrices = validateUnitPrices(body.unitPrices, bedrooms);
   } catch (error) {
     throw new AccessError(error.message);
   }
-  if (!removed.length && isDeepStrictEqual(unitPrices, prices)) return {ok: true};
+  if (!added.length && !removed.length && isDeepStrictEqual(unitPrices, prices)) return {ok: true};
   const index = state.developments.indexOf(development);
   const priceFrom = priceFromAfterBedroomRemoval(development, bedrooms, unitPrices);
   state.developments[index] = markManualEdit(development, {bedrooms, unitPrices, priceFrom}, actor);
@@ -214,13 +223,5 @@ export function developmentReviewEmailSettings() {
 }
 
 export function resendDevelopmentReview(apiKey, fetchEmail = fetch) {
-  return async ({id, from, to, subject, text}) => {
-    const response = await fetchEmail('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': `development-review/${id}`},
-      body: JSON.stringify({from, to: [to], subject, text}),
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!response.ok) throw Error(`Email provider returned ${response.status}`);
-  };
+  return resendMailer(apiKey, 'development-review', fetchEmail);
 }

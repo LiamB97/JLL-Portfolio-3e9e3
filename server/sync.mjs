@@ -42,7 +42,7 @@ export function convertSource(p){
  if(!p.id)throw Error('Missing stable source identifier.');
  return {...d,id:'jll-'+p.id,source:'JLL website',lastSyncedAt:new Date().toISOString()};
 }
-export async function fetchSource(){const r=await fetch(SEARCH_URL,{redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error(`JLL returned HTTP ${r.status}; existing stock was kept.`);const text=await r.text();if(text.length>10_000_000)throw Error('JLL page is unexpectedly large.');return sourceRecords(text);}
+export async function fetchSource({timeoutMs=30_000}={}){const r=await fetch(SEARCH_URL,{redirect:'error',signal:AbortSignal.timeout(timeoutMs)});if(!r.ok)throw Error(`JLL returned HTTP ${r.status}; existing stock was kept.`);const text=await r.text();if(text.length>10_000_000)throw Error('JLL page is unexpectedly large.');return sourceRecords(text);}
 export function applySource(db,records){
  const ready=[],skipped=[];for(const p of records){try{ready.push(convertSource(p));}catch(e){skipped.push({name:plain(p?.title),reason:e.message});}}
  if(!ready.length)throw Error('No valid London developments found; existing stock was kept.');

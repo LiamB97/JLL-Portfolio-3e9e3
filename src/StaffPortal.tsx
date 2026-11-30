@@ -2,7 +2,7 @@ import StaffHome from './StaffHome';
 import StaffNavigation from './StaffNavigation';
 import './workspace-overview.css';
 import {workspaceGroups,workspaceStartTab} from './workspace';
-import {canManagePortfolioStock,canReviewDevelopments,canUseBuyerTools} from '../shared/staff-roles';
+import {canManagePortfolioStock,canReviewDevelopments,canUseBuyerTools,canViewAllDevelopmentReviews,canViewTeamActivity,staffRoleLabels} from '../shared/staff-roles';
 import StaffBrochures from './StaffBrochures';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {ArrowLeft,LockKeyhole} from 'lucide-react';
@@ -129,7 +129,7 @@ export default function StaffPortal(){
    <label>Email<input required type="email" autoComplete="username" value={email} onChange={event=>setEmail(event.target.value)}/></label>
    {(invited||settingUp)&&<label>WhatsApp number<input aria-label="WhatsApp number" required={settingUp} type="tel" autoComplete="tel"
     value={whatsapp} onChange={event=>setWhatsapp(event.target.value)} placeholder="+447900123456"/>
-    <small>{invited?'Include your country code when setting up a buyer-facing account. Development consultants can leave this blank.':
+    <small>{invited?'Add a number with the country code if your role shares buyer links.':
      'Include your country code. Your number appears on buyer links created from your account.'}</small>
    </label>}
    <label>{resetting?'New password':choosingPassword?'Choose your account password':'Password'}
@@ -149,10 +149,10 @@ export default function StaffPortal(){
  {tab==='home'&&<StaffHome user={user} navigate={navigate} request={request}/>}
  {visited.includes('profile')&&<div hidden={tab!=='profile'}>{buyerTools
   ? <BrokerProfile user={user} request={request} updated={setUser} active={tab==='profile'}/>
-  : <section className="broker-share-panel"><h1>My profile</h1><p><strong>{user.name}</strong></p><p>{user.email}</p><p>Development consultant</p></section>}</div>}
+  : <section className="broker-share-panel"><h1>My profile</h1><p><strong>{user.name}</strong></p><p>{user.email}</p><p>{staffRoleLabels[user.role]}</p></section>}</div>}
  {tab==='guide'&&<StaffGuide request={request} onNavigate={navigate} role={user.role}/>}
- {tab==='reviews'&&(user.role==='admin'||canReviewDevelopments(user.role))&&<StaffDevelopmentReviews request={request} user={user} onStockChange={refreshPrivate}/>}
- {tab==='activity'&&user.role==='admin'&&<StaffActivity request={request}/>}
+ {tab==='reviews'&&(canViewAllDevelopmentReviews(user.role)||canReviewDevelopments(user.role))&&<StaffDevelopmentReviews request={request} user={user} onStockChange={refreshPrivate}/>}
+ {tab==='activity'&&canViewTeamActivity(user.role)&&<StaffActivity request={request}/>}
  {tab==='analytics'&&user.role==='admin'&&<StaffAnalytics request={request}/>}
  {tab==='buyer-access'&&user.role==='admin'&&<StaffBuyerAccess request={request}/>}
  {buyerTools&&visited.includes('brochures')&&<div hidden={tab!=='brochures'}><StaffBrochures startCollection={brochureStart} onProfile={()=>navigate('profile')} active={tab==='brochures'} items={privateItems} user={user} request={request}/></div>}
@@ -161,5 +161,5 @@ export default function StaffPortal(){
  {stockTools&&visited.includes('developments')&&<div hidden={tab!=='developments'}><DevelopmentManager items={privateItems} user={user} request={request} onChange={refreshPrivate}/></div>}
  {stockTools&&visited.includes('pending')&&<div hidden={tab!=='pending'}><PendingInput items={privateItems} user={user} request={request} onChange={refreshPrivate}/></div>}
  {buyerTools&&tab==='users'&&<StaffUsers request={request} current={user}/>}
- </div></div><details className="workspace-privacy"><summary>About workspace activity</summary><p>Administrators can review staff sign-ins, workspace activity, link copies and share-button clicks. Buyer engagement is anonymous and requires the buyer’s analytics consent.</p></details></>}{message&&<p className="admin-message" role="status">{message}</p>}</main>;
+ </div></div><details className="workspace-privacy"><summary>About workspace activity</summary><p>Admins and Portfolio leads can review staff sign-ins, workspace activity, link copies and share-button clicks. Buyer engagement is anonymous and requires the buyer’s analytics consent.</p></details></>}{message&&<p className="admin-message" role="status">{message}</p>}</main>;
 }

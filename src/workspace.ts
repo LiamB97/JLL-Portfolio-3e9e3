@@ -1,4 +1,4 @@
-import {canManagePortfolioStock, canReviewDevelopments, canUseBuyerTools, type StaffRole} from '../shared/staff-roles.ts';
+import {canManagePortfolioStock, canReviewDevelopments, canUseBuyerTools, canViewTeamActivity, type StaffRole} from '../shared/staff-roles.ts';
 
 export function workspaceGroups(role: StaffRole) {
   const isAdmin = role === 'admin';
@@ -11,7 +11,7 @@ export function workspaceGroups(role: StaffRole) {
         {id:'your-first-home',label:'Your First Home'},
         {id:'brochures',label:'PDF brochures'},
       ] : []),
-      ...(canReviewDevelopments(role) ? [{id:'reviews',label:'Development reviews'}] : []),
+      ...(canReviewDevelopments(role) || role === 'portfolio_lead' ? [{id:'reviews',label:'Development reviews'}] : []),
       {id:'profile',label:'My profile'},
     ]},
     ...(canManagePortfolioStock(role) ? [{label:'Portfolio stock',items:[
@@ -19,11 +19,11 @@ export function workspaceGroups(role: StaffRole) {
       {id:'pending',label:'Pending input'},
       ...(isAdmin ? [{id:'reviews',label:'Review assignments'}] : []),
     ]}] : []),
-    ...(buyerTools ? [{label:'Team',items:[
-      {id:'users',label:isAdmin?'People & roles':'Invite brokers'},
+    ...(buyerTools || canViewTeamActivity(role) ? [{label:'Team',items:[
+      ...(buyerTools ? [{id:'users',label:isAdmin?'People & roles':'Invite brokers'}] : []),
+      ...(isAdmin ? [{id:'buyer-access',label:'Buyer access'}] : []),
+      ...(canViewTeamActivity(role) ? [{id:'activity',label:'Team activity'}] : []),
       ...(isAdmin ? [
-        {id:'buyer-access',label:'Buyer access'},
-        {id:'activity',label:'Team activity'},
         {id:'analytics',label:'Analytics'},
       ] : []),
     ]}] : []),

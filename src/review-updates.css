@@ -21,8 +21,11 @@
 .unit-price-option[data-removed=true] label{color:var(--muted)}
 .unit-price-option[data-removed=true] input{text-decoration:line-through}
 .unit-price-option[data-removed=true] button{border-color:var(--accent)}
+.unit-price-add{max-width:320px;margin-bottom:14px}
 .stock-pricing-note{display:block;margin-top:6px;color:var(--muted);line-height:1.5}
 .source-review>details{padding-block:16px;border-top:1px solid var(--line)}.source-review summary{cursor:pointer;min-height:44px;align-content:center;font-size:17px}
+.source-scan{margin-inline-start:12px;border-top:1px solid var(--line)}
+.source-scan ul{padding-inline-start:24px;line-height:1.6}
 .source-difference{margin:20px 0;padding-block:12px;border-top:1px solid var(--line)}.source-value-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:14px 0}
 .source-value-grid>div{padding:14px;background:var(--page);border:1px solid var(--line);border-radius:5px;min-width:0}.source-value-grid pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font-size:15px}
 @media(max-width:600px){.detail-content .amenities{grid-template-columns:minmax(0,1fr)}.listing-heading>label{flex-basis:100%}.source-value-grid{grid-template-columns:minmax(0,1fr)}}

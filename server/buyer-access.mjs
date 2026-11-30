@@ -1,7 +1,7 @@
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import snapshot from './data/initial-portfolio.json' with {type:'json'};
 import {isYourFirstHomeSlug} from '../shared/your-first-home.ts';
-import {canUseBuyerTools} from '../shared/staff-roles.ts';
+import {canManagePortfolioStock,canUseBuyerTools} from '../shared/staff-roles.ts';
 import {yourFirstHomeCollection} from './your-first-home.mjs';
 
 const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -166,7 +166,7 @@ export function buyerContext(state, request, target, staff = null, now = Date.no
     : !target.collection && target.broker && !broker ? 'This broker link is unavailable.' : '';
   const view = {collection: selectedCollection, broker: broker ?? null, linkError, collectionOnly: campaign, required: null};
 
-  if (selectedCollection?._buyerPasswordVersion && staff?.role !== 'admin' && !(campaign && staff?.role === 'broker_admin') && (!owner || staff?.id !== owner.id)) {
+  if (selectedCollection?._buyerPasswordVersion && staff?.role !== 'admin' && !(campaign && staff && canManagePortfolioStock(staff.role)) && (!owner || staff?.id !== owner.id)) {
     const token = readCookie(request, grantCookieName('collection', selectedCollection.id));
     if (!grantMatches(state, 'collection', token, selectedCollection.id, selectedCollection._buyerPasswordVersion, now)) {
       return {...view, required: 'collection'};

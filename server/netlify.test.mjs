@@ -1,5 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomBytes} from 'node:crypto';
 import {portfolioRepository,ConflictError,refreshPortfolio,applyStockSnapshot} from './netlify-store.mjs';import {createNetlifyApi} from './netlify-api.mjs';import {samples} from './model.mjs';
+import {config as stockSchedule} from '../netlify/functions/refresh-stock.mjs';
+import {isDailyStockScanTime,sendStaffStockAlerts,sendStockUpdateDigest,stockUpdateEmailStatus} from './stock-updates.mjs';
+import {resendMailer} from './resend.mjs';
 function memoryStore(){let entry=null,version=0;return{async getWithMetadata(){return entry?{data:structuredClone(entry),etag:String(version)}:null;},async setJSON(key,data,options){if(options.onlyIfNew&&entry||options.onlyIfMatch&&options.onlyIfMatch!==String(version))return{modified:false};entry=structuredClone(data);version++;return{modified:true,etag:String(version)};}};}
 test('Netlify storage preserves all concurrent edits using conditional writes',async()=>{const store=memoryStore();const repo=portfolioRepository(store);const initial=(await repo.read()).developments.length;await Promise.all([repo.update(s=>s.developments.push({...samples[0],id:'one'})),repo.update(s=>s.developments.push({...samples[0],id:'two'}))]);const next=await portfolioRepository(store).read();assert.equal(next.developments.length,initial+2);assert.ok(next.developments.some(d=>d.id==='one'));assert.ok(next.developments.some(d=>d.id==='two'));});
 test('repeated write conflicts fail without overwriting another administrator',async()=>{const repo=portfolioRepository({getWithMetadata:async()=>null,setJSON:async()=>({modified:false})});await assert.rejects(repo.update(s=>s.developments=[]),ConflictError);});
@@ -10,6 +13,83 @@ test('Netlify API enforces auth and supports atomic create, update and delete af
  assert.equal((await call('admin/import',{developments:[]},true)).status,422);
 });
 test('admin is closed if the Netlify secret is not configured',async()=>{const api=createNetlifyApi({repository:portfolioRepository(memoryStore())});assert.equal((await api(new Request('https://portfolio.example/api/admin/login',{method:'POST'}))).status,503);});
+test('daily scans record missing photography and failures without removing live photos or stock',async()=>{
+ const repo=portfolioRepository(memoryStore());
+ const raw={id:'stock-audit',city:'London',tenureType:['sale'],isNewDevelopment:true,title:'Audit home',
+  developmentHeadline:'Audit home, Greenwich',postcode:'SE10',lat:51.48,lng:-.01,
+  price:{minAmount:600000,currencyCode:'GBP'},rooms:{bedrooms:['1 Bed']},
+  description:'London homes',images:['https://example.test/gallery.jpg'],pageUrl:'/sale-development/audit'};
+ await refreshPortfolio(repo,[raw],undefined,'scheduled');
+ await refreshPortfolio(repo,[{...raw,description:'New sales copy',images:[]}],undefined,'scheduled');
+ const beforeFailure=await repo.read();
+ const change=beforeFailure.stockRefreshRuns[0].changes.find(item=>item.id==='jll-stock-audit');
+ assert.deepEqual(change.updated,['description']);
+ assert.equal(change.keptPhotos,true);
+ assert.deepEqual(beforeFailure.developments.find(item=>item.id==='jll-stock-audit').images,raw.images);
+ await assert.rejects(refreshPortfolio(repo,async()=>{throw Error('Website unavailable');},undefined,'scheduled'),/Website unavailable/);
+ const afterFailure=await repo.read();
+ assert.equal(afterFailure.stockRefreshRuns[0].status,'failed');
+ assert.equal(afterFailure.stockRefreshRuns[0].trigger,'scheduled');
+ assert.deepEqual(afterFailure.developments,beforeFailure.developments);
+ assert.deepEqual(afterFailure.lastSync,beforeFailure.lastSync);
+});
+test('the UTC schedule scans once at 6 a.m. in London across both clock changes',()=>{
+ const utcHours=stockSchedule.schedule.split(' ')[1].split(',').map(hour=>hour.padStart(2,'0'));
+ const dates={
+  '2026-03-28':'06',
+  '2026-03-29':'05',
+  '2026-10-24':'05',
+  '2026-10-25':'06',
+ };
+ for(const [date,expected] of Object.entries(dates)){
+  assert.deepEqual(utcHours.filter(hour=>isDailyStockScanTime(new Date(`${date}T${hour}:00:00Z`))),[expected]);
+ }
+});
+test('scheduled stock emails describe applied changes, retry with the same message and skip unchanged stock',async()=>{
+ const repo=portfolioRepository(memoryStore());
+ const raw={id:'digest',city:'London',tenureType:['sale'],isNewDevelopment:true,title:'Digest home',
+  developmentHeadline:'Digest home, Greenwich',postcode:'SE10',lat:51.48,lng:-.01,
+  price:{minAmount:600000,currencyCode:'GBP'},rooms:{bedrooms:['1 Bed']},
+  description:'London homes',images:['https://example.test/gallery.jpg'],pageUrl:'/sale-development/digest'};
+ const opts={email:{from:'portfolio@example.test',to:'alerts@example.test'}};
+ const scan=records=>refreshPortfolio(repo,records,undefined,'scheduled',opts);
+ await repo.update(state=>state.developments=[]);
+ await refreshPortfolio(repo,[raw]);
+ await scan([raw]);
+ const requests=[];
+ const send=resendMailer('test-key','stock-update',async (url,options)=>{
+  requests.push({url,id:options.headers['Idempotency-Key'],body:JSON.parse(options.body)});
+  return new Response(null,{status:requests.length===1?503:200});
+ });
+ const deliver=()=>sendStockUpdateDigest(repo,{send});
+ assert.equal(await deliver(),false);
+ await scan([{...raw,price:{...raw.price,minAmount:625000},images:[]}]);
+ await assert.rejects(deliver(),/503/);
+ assert.equal(stockUpdateEmailStatus((await repo.read()).stockRefreshRuns[0]),'pending');
+ assert.equal(await deliver(),true);
+ assert.equal(await deliver(),false);
+ assert.equal(stockUpdateEmailStatus((await repo.read()).stockRefreshRuns[0]),'sent');
+ assert.deepEqual(requests[0],requests[1]);
+ assert.deepEqual(requests[1].body.to,['alerts@example.test']);
+ assert.match(requests[1].body.text,/Digest home .* Development starting price updated from the JLL website/);
+ assert.match(requests[1].body.text,/Existing photography or listings were kept/);
+});
+test('the staff stock alert worker retries with the same delivery ID and removes accepted jobs',async()=>{
+ const repo=portfolioRepository(memoryStore()),now=Date.now();
+ await repo.update(state=>state.staffStockMail=[
+  {id:'queued',queuedAt:now,from:'portfolio@example.test',to:'alerts@example.test',subject:'Stock changed',text:'Example'},
+  {id:'expired',queuedAt:now-86400000},
+ ]);
+ const ids=[];
+ const send=async email=>{
+  ids.push(email.id);
+  if(ids.length===1)throw Error('A temporary delivery problem');
+ };
+ assert.deepEqual(await sendStaffStockAlerts(repo,{send,now:()=>now}),{sent:0,expired:1,pending:1});
+ assert.deepEqual(await sendStaffStockAlerts(repo,{send,now:()=>now+300_000}),{sent:1,expired:0,pending:0});
+ assert.deepEqual(ids,['queued','queued']);
+ assert.deepEqual((await repo.read()).staffStockMail,[]);
+});
 test('Netlify refresh replaces website data and preserves manual entries',async()=>{const repo=portfolioRepository(memoryStore());await repo.update(s=>s.developments=[{...samples[0],id:'manual',sample:false}]);const raw={id:'website',city:'London',tenureType:['sale'],isNewDevelopment:true,title:'Website home',developmentHeadline:'Website home, Greenwich',postcode:'SE10',lat:51.48,lng:-.01,price:{minAmount:600000,currencyCode:'GBP'},rooms:{bedrooms:['1 Bed']},description:'London homes',images:[],amenities:[],videos:[],pageUrl:'/sale-development/home'};await refreshPortfolio(repo,[raw]);await refreshPortfolio(repo,[{...raw,price:{minAmount:700000,currencyCode:'GBP'}}]);const state=await repo.read();assert.equal(state.developments.length,2);assert.equal(state.developments.find(d=>d.id==='jll-website').priceFrom,700000);assert.equal(state.lastSync.imported,1);});
 test('a newer stock snapshot merges into live data once and keeps staff changes',async()=>{
  const repo=portfolioRepository(memoryStore());

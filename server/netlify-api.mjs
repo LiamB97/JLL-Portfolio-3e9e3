@@ -3,7 +3,7 @@ import {markManualEdit,resolveSourceField} from './source-review.mjs';
 import {defaultCommute,CommuteError} from './commute.mjs';
 import {pendingInputService} from './pending-input.mjs';
 import {assignDevelopmentReview,confirmDevelopmentReview,developmentReviewWorkspace,saveDevelopmentReviewPrices} from './development-reviews.mjs';
-import {recordStaff,touchStaff,initializeActivity,engagementService,activityReport} from './activity.mjs';
+import {recordStaff,touchStaff,initializeActivity,engagementService,activityReport,staffReportingIdentity} from './activity.mjs';
 import {activityOverview} from './activity-overview.mjs';
 import {translations as defaultTranslations} from './translations.mjs';
 import {staffGuide} from './staff-guide.mjs';
@@ -14,7 +14,7 @@ import {parsePastedListing} from './pasted-import.mjs';
 import {rejectDuplicate} from './duplicates.mjs';
 import {accessService,AccessError,checkOrigin,sessionCookie,publicDevelopment,publicUser} from './access.mjs';
 import {BuyerAccessError,brokerPortfolioPassword,buyerContext,buyerDevelopments,collectionPassword,eligibleForBrokerPassword,issueBrokerPassword,portfolioProtectionSettings,requireBuyerAccess,unlockBuyerLink,updateBuyerAccessSettings,updateCollectionPassword} from './buyer-access.mjs';
-import {canManagePortfolioStock} from '../shared/staff-roles.ts';
+import {canManagePortfolioStock,canViewTeamActivity} from '../shared/staff-roles.ts';
 import {isBuyerLanguage} from '../shared/buyer-language.ts';
 import {YourFirstHomeError,yourFirstHomeCollection,yourFirstHomeWorkspace,updateYourFirstHome,campaignDevelopment} from './your-first-home.mjs';
 import {randomBytes} from 'node:crypto';
@@ -22,9 +22,19 @@ import {validateDevelopment} from './model.mjs';
 import {extractListing} from './import.mjs';
 import {fetchSource} from './sync.mjs';
 import {ConflictError,refreshPortfolio} from './netlify-store.mjs';
+import {staffStockAlertRepository,stockEmailExamples,stockUpdateEmailStatus} from './stock-updates.mjs';
 const reviewedDevelopment=(raw,options)=>{try{return validateDevelopment(raw,options);}catch(e){throw new AccessError(e.message);}};
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const consultantRoutes = new Set(['/api/admin/development-reviews','/api/admin/guide','/api/admin/heartbeat']);
+const consultantRoutes = new Set(['/api/admin/development-reviews','/api/admin/source-review','/api/admin/guide','/api/admin/heartbeat']);
+const reportingRoutes = new Set(['/api/admin/development-reviews','/api/admin/source-review','/api/admin/guide','/api/admin/activity']);
+function sourceReviewAccess(state,actor,access,{readOnly=false}={}){
+ const acting=access.current(state,actor);
+ if(acting.role==='development_consultant'){
+  return {acting,assigned:new Set((state.developmentReviews??[]).filter(review=>review.assigneeId===acting.id).map(review=>review.developmentId))};
+ }
+ if(!readOnly||acting.role!=='portfolio_lead')access.stock(acting);
+ return {acting,assigned:null};
+}
 async function bulkDeleteIds(request) {
  const limit = 100_000;
  const error = 'The selection is too large. Delete in smaller groups.';
@@ -39,7 +49,7 @@ async function bulkDeleteIds(request) {
  }
  return new Set(ids);
 }
-export function createNetlifyApi({repository,password,fetchListings=fetchSource,extract=extractListing,network,connections,translations=defaultTranslations,visitorRepository,pendingOptions,brochureFiles,commute=defaultCommute,reviewEmailConfigured=false}){
+export function createNetlifyApi({repository,password,fetchListings=fetchSource,extract=extractListing,network,connections,translations=defaultTranslations,visitorRepository,pendingOptions,brochureFiles,commute=defaultCommute,reviewEmailConfigured=false,stockEmail}){
  const access=accessService(repository,password);
  const brochures=brochureService(repository,brochureFiles||memoryBrochureFiles());
  const pending=pendingInputService(repository,pendingOptions);
@@ -123,7 +133,25 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
    if(actor.role==='development_consultant'&&!consultantRoutes.has(route)){
     throw new AccessError('This workspace section is unavailable to Development consultants.',403);
    }
+   if(actor.role==='portfolio_lead'&&!(method==='GET'&&reportingRoutes.has(route))&&!(method==='POST'&&route==='/api/admin/heartbeat')){
+    throw new AccessError('Portfolio lead access is read-only.',403);
+   }
    if(!['GET','HEAD'].includes(method))access.csrf(request,actor);
+   const stockRepository=staffStockAlertRepository(repository,stockEmail,state=>access.current(state,actor));
+   if(method==='POST'&&route==='/api/admin/stock-email/examples'){
+    if(actor.legacy)throw new AccessError('Sign in with a staff account.',401);
+    access.admin(access.current(await repository.read(),actor));
+    if(!stockEmail?.sendExamples)throw new AccessError('Stock email delivery is awaiting configuration.',503);
+    const text=await request.text();
+    if(Buffer.byteLength(text)>1024)throw new AccessError('Example email request is too large.',413);
+    let body;try{body=JSON.parse(text);}catch{throw new AccessError('Send valid example email details.');}
+    const extra=body?.additionalEmail;
+    if(typeof extra!=='string'||extra.length>254||(extra.trim()&&!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(extra.trim())))throw new AccessError('Enter a valid additional email address.');
+    if(typeof body?.requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(body.requestId))throw new AccessError('Reload the stock updates page and try again.');
+    const messages=stockEmailExamples(stockEmail,extra.trim().toLowerCase());
+    try{return json({sent:await stockEmail.sendExamples(body.requestId,messages)});}
+    catch(error){console.error('Stock email examples failed:',error.message);throw new AccessError('The email provider could not confirm the examples. Try again shortly.',502);}
+   }
    if (route === '/api/admin/collections/bulk-delete' || route === '/api/admin/brochures/bulk-delete' ||
        route === '/api/admin/brochures/manage' || route === '/api/admin/brochures/retry-file-cleanup') {
     const checkAdmin = state => {
@@ -174,7 +202,8 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
      // POST supports hosts that only forward GET and POST. Keep the original methods for existing clients.
      const action=method==='PATCH'?'save-prices':method==='PUT'?'assign':body.action===undefined?'confirm':body.action;
      if(!['confirm','save-prices','assign'].includes(action))throw new AccessError('Development review action not found.',404);
-     return json(await repository.update(state=>{
+     const writer=action==='save-prices'?stockRepository:repository;
+     return json(await writer.update(state=>{
       const acting=access.current(state,actor);
       if(action==='confirm')return confirmDevelopmentReview(state,acting,body);
       if(action==='save-prices')return saveDevelopmentReviewPrices(state,acting,body);
@@ -215,19 +244,23 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
     const text=await request.text();if(Buffer.byteLength(text)>100000)throw new AccessError('Pending input exceeds the 100KB limit.',413);
     let body;try{body=JSON.parse(text);}catch{throw new AccessError('Send valid pending input data.');}
     if(method==='PUT'&&id&&!action)return json(await pending.save(id,body,check,actor));
-    if(method==='POST'&&id&&['extract','archive','publish'].includes(action))return json(await pending[action](id,body,check,actor));
+    if(method==='POST'&&id&&action==='publish'){
+     const publisher=stockRepository===repository?pending:pendingInputService(stockRepository,pendingOptions);
+     return json(await publisher.publish(id,body,check,actor));
+    }
+    if(method==='POST'&&id&&['extract','archive'].includes(action))return json(await pending[action](id,body,check,actor));
     throw new AccessError('Pending input action not found.',404);
    }
 
    if(method==='GET'&&route==='/api/admin/activity'){
     const state=await repository.read();
     const acting=access.current(state,actor);
-    access.admin(acting);
-    if(url.searchParams.get('view')==='overview'){
-     if(acting.legacy)throw new AccessError('Sign in with a staff account.',401);
-     return json(await activityOverview(state,visitorRepository,url.searchParams));
-    }
-    return json(await activityReport(state,visitorRepository,url.searchParams));
+    if(!canViewTeamActivity(acting.role))throw new AccessError('Team reporting access is required.',403);
+    const view=url.searchParams.get('view');
+    if((view==='people'||view==='overview')&&acting.legacy)throw new AccessError('Sign in with a staff account.',401);
+    if(view==='people')return json((state.users??[]).map(staffReportingIdentity));
+    if(view==='overview')return json(await activityOverview(state,visitorRepository,url.searchParams));
+    return json(await activityReport(state,visitorRepository,url.searchParams,{includeAccountDetails:acting.role==='admin'}));
    }
    if(method==='POST'&&route==='/api/admin/heartbeat'){if(actor.legacy)throw new AccessError('Sign in with a staff account.',401);const s=await repository.read();const last=s.activity?.people?.[actor.id]?.lastActivityAt;if(!last||Date.now()-Date.parse(last)>=5*60000)await repository.update(state=>touchStaff(state,access.current(state,actor)));return json({ok:true});}
    if(method==='GET'&&route==='/api/admin/guide')return json(staffGuide(actor.role));
@@ -241,10 +274,33 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
    if(method==='GET'&&route==='/api/admin/developments'){const state=await repository.read(),acting=access.current(state,actor);return json(state.developments.map(d=>({...((acting.role==='broker')?publicDevelopment(d):d),canEdit:access.canEdit(acting,d)})));}
    if(method==='DELETE'&&route.startsWith('/api/admin/collections/'))return json(await access.deleteCollection(actor,decodeURIComponent(route.slice('/api/admin/collections/'.length))));
    if(method==='GET'&&route==='/api/admin/sync')return json((await repository.read()).lastSync||{syncedAt:null});
-   if(method==='POST'&&route==='/api/admin/sync'){access.stock(actor);return json(await refreshPortfolio(repository,await fetchListings(),state=>{const acting=access.current(state,actor);access.stock(acting);recordStaff(state,acting,'stock_sync');}));}
+   if(method==='POST'&&route==='/api/admin/sync'){
+    access.stock(actor);
+    return json(await refreshPortfolio(stockRepository,fetchListings,state=>{
+     const acting=access.current(state,actor);
+     access.stock(acting);
+     recordStaff(state,acting,'stock_sync');
+    }));
+   }
    if(method==='DELETE'&&route.startsWith('/api/admin/developments/')){
     const id=decodeURIComponent(route.slice('/api/admin/developments/'.length));
-    const found=await repository.update(state=>{const acting=access.current(state,actor);access.stock(acting);const target=state.developments.find(d=>d.id===id);if(target&&!access.canEdit(acting,target))throw new AccessError('You can only remove your own developments.',403);const before=state.developments.length;state.developments=state.developments.filter(d=>d.id!==id);if(target&&state.developmentReviews)state.developmentReviews=state.developmentReviews.filter(review=>review.developmentId!==id);if(target)recordStaff(state,acting,'stock_remove',{id,label:target.name});return before!==state.developments.length;});return json(found?{ok:true}:{error:'Development not found.'},found?200:404);
+    const found=await stockRepository.update(state=>{const acting=access.current(state,actor);access.stock(acting);const target=state.developments.find(d=>d.id===id);if(target&&!access.canEdit(acting,target))throw new AccessError('You can only remove your own developments.',403);const before=state.developments.length;state.developments=state.developments.filter(d=>d.id!==id);if(target&&state.developmentReviews)state.developmentReviews=state.developmentReviews.filter(review=>review.developmentId!==id);if(target)recordStaff(state,acting,'stock_remove',{id,label:target.name});return before!==state.developments.length;});return json(found?{ok:true}:{error:'Development not found.'},found?200:404);
+   }
+   if(method==='GET'&&route==='/api/admin/source-review'){
+    const state=await repository.read();
+    const {acting,assigned}=sourceReviewAccess(state,actor,access,{readOnly:true});
+    const changes=state.developments.flatMap(development=>{
+     if(development.sample||(assigned&&!assigned.has(development.id)))return [];
+     const fields=Object.values(development._refreshConflicts??{});
+     return fields.length?[{id:development.id,name:development.name,fields}]:[];
+    });
+    const runs=(state.stockRefreshRuns??[]).map(run=>{
+     const {at,trigger,status,changes,note,imported,skipped}=run;
+     if(assigned)return {at,trigger,status,changes:changes.filter(change=>assigned.has(change.id))};
+     const emailDelivery=acting.role==='admin'?stockUpdateEmailStatus(run):undefined;
+     return {at,trigger,status,changes,note,imported,skipped,emailDelivery};
+    });
+    return json({changes,runs,...(acting.role==='admin'&&{emailConfigured:Boolean(stockEmail?.sendExamples)})});
    }
    if(!['POST','PUT','PATCH'].includes(method))return json({error:'API endpoint not found.'},404);
    if(Number(request.headers.get('content-length')||0)>2_000_000)return json({error:'Import exceeds the 2MB limit.'},413);
@@ -281,9 +337,24 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
      return portfolioProtectionSettings(state);
     }));
    }
-   if(method==='POST'&&route==='/api/admin/source-review'){access.stock(actor);return json(await repository.update(state=>{const acting=access.current(state,actor);access.stock(acting);const i=state.developments.findIndex(d=>d.id===body.id);if(i<0)throw new AccessError('Development not found.',404);let next;try{next=resolveSourceField(state.developments[i],body.field,body.choice,body.version);validateDevelopment(next,{allowUnconfirmedPrice:next.source==='JLL website'});}catch(e){throw new AccessError(e.message,409);}state.developments[i]=next;recordStaff(state,acting,'stock_edit',{id:next.id,label:next.name});return {ok:true};}));}
+   if(method==='POST'&&route==='/api/admin/source-review')return json(await stockRepository.update(state=>{
+    const {acting,assigned}=sourceReviewAccess(state,actor,access);
+    if(assigned&&!assigned.has(body?.id))throw new AccessError('Only assigned consultants can resolve website differences for this development.',403);
+    const index=state.developments.findIndex(d=>d.id===body?.id&&!d.sample);
+    if(index<0)throw new AccessError('Development not found.',404);
+    let next;
+    try{
+     next=resolveSourceField(state.developments[index],body.field,body.choice,body.version);
+     validateDevelopment(next,{allowUnconfirmedPrice:next.source==='JLL website'});
+    }catch(e){throw new AccessError(e.message,409);}
+    state.developments[index]=next;
+    recordStaff(state,acting,'stock_edit',{id:next.id,label:next.name});
+    return {ok:true};
+   }));
    if(method==='POST'&&route==='/api/admin/profile')return json(await access.updateProfile(actor,body));
    if(method==='POST'&&route==='/api/admin/drafts'){access.stock(actor);if(!body||typeof body.data!=='object'||!body.data)throw new AccessError('A draft needs development data.');return json(await repository.update(s=>{const acting=access.current(s,actor);access.stock(acting);s.drafts||=[];let d=body.id?s.drafts.find(d=>d.id===body.id):null;if(body.id&&!d)throw new AccessError('Draft no longer exists. Save a new draft.',404);if(d&&acting.role!=='admin'&&d.ownerId!==actor.id)throw new AccessError('You can only edit your own drafts.',403);if(!d){if(s.drafts.length>=200)throw new AccessError('Remove an old draft before adding another.');d={id:randomBytes(12).toString('hex'),ownerId:actor.id};s.drafts.push(d);}d.data=structuredClone(body.data);d.editingId=typeof body.editingId==='string'?body.editingId:null;d.name=String(body.name||'Untitled development').slice(0,100);d.updatedAt=new Date().toISOString();recordStaff(s,acting,'draft_save',{id:d.id,label:d.name});return structuredClone(d);}),201);}
+   const invitationOfficeRoute=method==='POST'&&route.match(/^\/api\/admin\/invites\/([^/]+)\/office$/);
+   if(invitationOfficeRoute)return json(await access.updateInviteOffice(actor,decodeURIComponent(invitationOfficeRoute[1]),body?.office));
    if(method==='POST'&&route==='/api/admin/users/invite')return json(await access.invite(actor,body),201);
    const passwordResetRoute=method==='POST'&&route.match(/^\/api\/admin\/users\/([^/]+)\/reset-password$/);
    if(passwordResetRoute)return json(await access.issuePasswordReset(actor,decodeURIComponent(passwordResetRoute[1])),201);
@@ -299,11 +370,11 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
    if(method==='POST'&&route==='/api/admin/import'){
     access.stock(actor);const rows=body?.developments;if(!Array.isArray(rows)||!rows.length||rows.length>200)throw Error('Import 1–200 developments at a time.');
     const items=rows.map((raw,i)=>{try{return {...reviewedDevelopment(raw),id:randomBytes(12).toString('hex'),createdBy:actor.id};}catch(e){throw new AccessError(`Row ${i+1}: ${e.message}`);}});
-    await repository.update(state=>{const acting=access.current(state,actor);access.stock(acting);const checked=[...state.developments];for(const item of items){rejectDuplicate(checked,item);checked.push(item);}state.developments.push(...items);for(const item of items)recordStaff(state,acting,'stock_add',{id:item.id,label:item.name});});return json({created:items.length},201);
+    await stockRepository.update(state=>{const acting=access.current(state,actor);access.stock(acting);const checked=[...state.developments];for(const item of items){rejectDuplicate(checked,item);checked.push(item);}state.developments.push(...items);for(const item of items)recordStaff(state,acting,'stock_add',{id:item.id,label:item.name});});return json({created:items.length},201);
    }
    if(method==='PUT'&&route.startsWith('/api/admin/developments/')){
     const id=decodeURIComponent(route.slice('/api/admin/developments/'.length));
-    const found=await repository.update(state=>{
+    const found=await stockRepository.update(state=>{
      const acting=access.current(state,actor);access.stock(acting);
      const i=state.developments.findIndex(d=>d.id===id);
      if(i<0)return false;
