@@ -12,12 +12,16 @@ const gbp = new Intl.NumberFormat('en-GB', {style: 'currency', currency: 'GBP', 
 const stockFields = [...sourceFields, 'sourceUrl'];
 const emptyFields = {images: [], videos: [], amenities: [], translations: {}, sourceUrl: ''};
 const price = value => value ? gbp.format(value) : 'Unconfirmed';
+const getEmailSetting = name => globalThis.Netlify?.env?.get(name) ?? process.env[name];
 
 export const isDailyStockScanTime = date => londonHour.format(date) === '06';
 
 export function stockUpdateEmailSettings() {
-  const get = name => globalThis.Netlify?.env?.get(name) ?? process.env[name];
-  return {apiKey: get('STOCK_UPDATE_RESEND_API_KEY'), from: get('STOCK_UPDATE_FROM'), to: get('STOCK_UPDATE_TO')};
+  return {
+    apiKey: getEmailSetting('STOCK_UPDATE_RESEND_API_KEY'),
+    from: getEmailSetting('STOCK_UPDATE_FROM'),
+    to: getEmailSetting('STOCK_UPDATE_TO'),
+  };
 }
 
 export function queueStockUpdateEmail(run, email) {
@@ -169,4 +173,16 @@ export function stockEmailExamples({from, to}, additionalEmail, now = Date.now()
       ...example, to: recipient, subject: `[TEST] ${example.subject}`,
       text: `Example only. This message uses sample listing changes.\n\n${example.text}`,
     })));
+}
+
+export async function sendConfiguredStockExamples(repository, {from, to, send, request = getEmailSetting('STOCK_UPDATE_TEST_RUN'), now = Date.now}) {
+  if (!request) return 0;
+  const {id, additionalEmail, requestedAt} = JSON.parse(request);
+  const age = now() - requestedAt;
+  if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id) ||
+      typeof additionalEmail !== 'string' || !Number.isFinite(age) || age < 0 || age >= 2 * 60 * 60 * 1000) return 0;
+  if ((await repository.read()).lastStockExampleRun === id) return 0;
+  const count = await send(id, stockEmailExamples({from, to}, additionalEmail, requestedAt));
+  await repository.update(state => {state.lastStockExampleRun = id;});
+  return count;
 }

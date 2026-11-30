@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomBytes} from 'node:crypto';
 import {portfolioRepository,ConflictError,refreshPortfolio,applyStockSnapshot} from './netlify-store.mjs';import {createNetlifyApi} from './netlify-api.mjs';import {samples} from './model.mjs';
 import {config as stockSchedule} from '../netlify/functions/refresh-stock.mjs';
-import {isDailyStockScanTime,sendStaffStockAlerts,sendStockUpdateDigest,stockUpdateEmailStatus} from './stock-updates.mjs';
+import {isDailyStockScanTime,sendConfiguredStockExamples,sendStaffStockAlerts,sendStockUpdateDigest,stockUpdateEmailStatus} from './stock-updates.mjs';
 import {resendMailer} from './resend.mjs';
 function memoryStore(){let entry=null,version=0;return{async getWithMetadata(){return entry?{data:structuredClone(entry),etag:String(version)}:null;},async setJSON(key,data,options){if(options.onlyIfNew&&entry||options.onlyIfMatch&&options.onlyIfMatch!==String(version))return{modified:false};entry=structuredClone(data);version++;return{modified:true,etag:String(version)};}};}
 test('Netlify storage preserves all concurrent edits using conditional writes',async()=>{const store=memoryStore();const repo=portfolioRepository(store);const initial=(await repo.read()).developments.length;await Promise.all([repo.update(s=>s.developments.push({...samples[0],id:'one'})),repo.update(s=>s.developments.push({...samples[0],id:'two'}))]);const next=await portfolioRepository(store).read();assert.equal(next.developments.length,initial+2);assert.ok(next.developments.some(d=>d.id==='one'));assert.ok(next.developments.some(d=>d.id==='two'));});
@@ -89,6 +89,18 @@ test('the staff stock alert worker retries with the same delivery ID and removes
  assert.deepEqual(await sendStaffStockAlerts(repo,{send,now:()=>now+300_000}),{sent:1,expired:0,pending:0});
  assert.deepEqual(ids,['queued','queued']);
  assert.deepEqual((await repo.read()).staffStockMail,[]);
+});
+test('operator-configured stock examples send once via the verified batch transport',async()=>{
+ const repo=portfolioRepository(memoryStore()),requestedAt=Date.now();
+ const request=JSON.stringify({id:'00000000-0000-0000-0000-000000000000',additionalEmail:'example@example.test',requestedAt});
+ const opts={from:'portfolio@example.test',to:'alerts@example.test',request,now:()=>requestedAt+5000,
+  send:async(id,messages)=>{
+   assert.equal(id,'00000000-0000-0000-0000-000000000000');
+   assert.deepEqual(messages.map(m=>m.to),['alerts@example.test','alerts@example.test','example@example.test','example@example.test']);
+   return messages.length;
+  }};
+ assert.equal(await sendConfiguredStockExamples(repo,opts),4);
+ assert.equal(await sendConfiguredStockExamples(repo,opts),0);
 });
 test('Netlify refresh replaces website data and preserves manual entries',async()=>{const repo=portfolioRepository(memoryStore());await repo.update(s=>s.developments=[{...samples[0],id:'manual',sample:false}]);const raw={id:'website',city:'London',tenureType:['sale'],isNewDevelopment:true,title:'Website home',developmentHeadline:'Website home, Greenwich',postcode:'SE10',lat:51.48,lng:-.01,price:{minAmount:600000,currencyCode:'GBP'},rooms:{bedrooms:['1 Bed']},description:'London homes',images:[],amenities:[],videos:[],pageUrl:'/sale-development/home'};await refreshPortfolio(repo,[raw]);await refreshPortfolio(repo,[{...raw,price:{minAmount:700000,currencyCode:'GBP'}}]);const state=await repo.read();assert.equal(state.developments.length,2);assert.equal(state.developments.find(d=>d.id==='jll-website').priceFrom,700000);assert.equal(state.lastSync.imported,1);});
 test('a newer stock snapshot merges into live data once and keeps staff changes',async()=>{
