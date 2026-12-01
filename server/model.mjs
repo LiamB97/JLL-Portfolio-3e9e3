@@ -1,3 +1,5 @@
+import {listingLanguages} from '../shared/buyer-language.ts';
+
 export function validateUnitPrices(unitPrices,bedrooms){
  if(!unitPrices||typeof unitPrices!=='object'||Array.isArray(unitPrices))throw Error('unitPrices must contain prices by bedroom count.');
  const prices={};
@@ -42,7 +44,7 @@ export function validateDevelopment(raw,{allowUnconfirmedPrice=false}={}) {
  if(raw.sourceUrl) {const u=new URL(raw.sourceUrl);if(u.protocol!=='https:'||u.hostname!=='residential.jll.co.uk'||u.username||u.password)throw Error('Source must be an HTTPS residential.jll.co.uk URL.');d.sourceUrl=u.href;}
  d.importSource='';
  if(raw.importSource){const u=new URL(raw.importSource);if(u.protocol!=='https:'||u.username||u.password||u.port)throw Error('Import provenance must be a public HTTPS URL.');d.importSource=u.href.slice(0,2000);}
- d.translations={};for(const language of ['ar','zh-CN','tr']){const value=raw.translations?.[language];if(value&&typeof value.description==='string'&&value.description.trim()){if(value.description.length>6000)throw Error('Translated descriptions must be at most 6000 characters.');d.translations[language]={description:value.description.trim(),amenities:Array.isArray(value.amenities)?value.amenities.filter(x=>typeof x==='string'&&x.trim()).slice(0,30).map(x=>x.trim().slice(0,500)):[]};}}
+ d.translations={};for(const {value:language} of listingLanguages){const value=raw.translations?.[language];if(value&&typeof value.description==='string'&&value.description.trim()){if(value.description.length>6000)throw Error('Translated descriptions must be at most 6000 characters.');d.translations[language]={description:value.description.trim(),amenities:Array.isArray(value.amenities)?value.amenities.filter(x=>typeof x==='string'&&x.trim()).slice(0,30).map(x=>x.trim().slice(0,500)):[]};}}
  return d;
 }
 export function distanceKm(a,b) {

@@ -55,6 +55,7 @@ export function staffGuide(role) {
     'Open Buyer collections → New collection. Set Buyer language, choose a general title and select 1–50 published developments. Keep buyer names and other personal details out of titles. The link opens in the chosen language and the email and WhatsApp drafts use it.',
     'Map layers on opening lets you choose transport lines or specific stations for that collection. General portfolio links open with optional overlays off. Selected stations have prominent markers and visible names.',
     'Create buyer link, then preview it. Your picks appear first in List and Split with featured styling, and the map initially frames your selection. View picks returns to the selection; Picked homes only filters results. Other homes remain available unless access settings restrict the collection.',
+    'Use Copy for WeChat on a saved collection to copy a short introduction in the buyer’s language and the link. Paste the message into your WeChat conversation.',
     'Tick Password protect this collection before saving to generate a buyer password. Share the password separately. Replace collection password invalidates the previous password without changing the link.',
     'Save changes before sharing an edited collection. Existing links use the latest saved selection and their owner’s current WhatsApp details. Removing a collection stops its link. Admins can manage all collections; editing someone else’s collection does not change its contact.'
    ]},
@@ -70,7 +71,7 @@ export function staffGuide(role) {
     'Map layers adds universities, landmarks, TfL lines and stations. Turn on stations and use Highlight specific stations, or open a station and choose Highlight station. Highlighted stations stand out with visible names. Other labels appear where space allows; zoom in for more.',
     'Find homes by commute accepts a university, area, landmark or UK postcode. Choose a travel mode, arrival date and time, and journey-time limit. List and Split then default to Shortest journey using TfL durations. Unconfirmed routes are reported separately.',
     'Development details include photos, Watch Video where available, amenities, transport and a sticky WhatsApp enquiry action. A viewing message is a request, not a confirmed booking. Nearby walking/cycling links and the destination form open Google Maps for route options.',
-    'Heart buttons save favourites on the buyer’s current browser/device. Favourites and Show favourites only help them share a shortlist. English, Arabic, Simplified Chinese and Turkish and Light, Dark or Automatic appearance are in the menu.',
+    'Heart buttons save favourites on the buyer’s current browser/device. Favourites and Show favourites only help them share a shortlist. Use the menu to choose English, Simplified Chinese, Traditional Chinese, Arabic or Turkish and set the appearance to Light, Dark or Automatic.',
     'Prices are starting points. With a bedroom filter, missing confirmed prices for that bedroom type are not replaced by another unit type’s price. Check suitable homes, availability, translations and travel estimates with the buyer.'
    ]},
    {id:'your-first-home',title:'Use the shared Your First Home preview',steps:[

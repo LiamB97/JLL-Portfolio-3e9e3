@@ -15,7 +15,7 @@ import {rejectDuplicate} from './duplicates.mjs';
 import {accessService,AccessError,checkOrigin,sessionCookie,publicDevelopment,publicUser} from './access.mjs';
 import {BuyerAccessError,brokerPortfolioPassword,buyerContext,buyerDevelopments,collectionPassword,eligibleForBrokerPassword,issueBrokerPassword,portfolioProtectionSettings,requireBuyerAccess,unlockBuyerLink,updateBuyerAccessSettings,updateCollectionPassword} from './buyer-access.mjs';
 import {canManagePortfolioStock,canViewTeamActivity} from '../shared/staff-roles.ts';
-import {isBuyerLanguage} from '../shared/buyer-language.ts';
+import {isListingLanguage} from '../shared/buyer-language.ts';
 import {YourFirstHomeError,yourFirstHomeCollection,yourFirstHomeWorkspace,updateYourFirstHome,campaignDevelopment} from './your-first-home.mjs';
 import {randomBytes} from 'node:crypto';
 import {validateDevelopment} from './model.mjs';
@@ -117,7 +117,7 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
     return response;
    }
    if(method==='POST'&&route==='/api/access/logout'){const actor=await access.authenticate(request,{allowLegacy:false});access.csrf(request,actor);await access.logout(actor);const response=json({ok:true});response.headers.set('Set-Cookie',sessionCookie('',request,true));return response;}
-   if(method==='GET'&&route.startsWith('/api/translations/')){const id=decodeURIComponent(route.slice('/api/translations/'.length)),language=url.searchParams.get('language');const state=await repository.read(),d=buyerDevelopments(state,buyer(state,request,target)).find(x=>x.id===id);if(!d)return json({error:'Development not found.'},404);if(!['ar','zh-CN','tr'].includes(language))return json({error:'Unsupported language.'},422);try{return json(await translations(d,language));}catch(e){console.error('Public listing translation failed:',e.code||e.name,e.message);return json({error:'Automatic translation is unavailable. The original English description is shown.',code:/^provider_http_\d+$/.test(e.code||'')?e.code:'translation_unavailable'},503);}}
+   if(method==='GET'&&route.startsWith('/api/translations/')){const id=decodeURIComponent(route.slice('/api/translations/'.length)),language=url.searchParams.get('language');const state=await repository.read(),d=buyerDevelopments(state,buyer(state,request,target)).find(x=>x.id===id);if(!d)return json({error:'Development not found.'},404);if(!isListingLanguage(language))return json({error:'Unsupported language.'},422);try{return json(await translations(d,language));}catch(e){console.error('Public listing translation failed:',e.code||e.name,e.message);return json({error:'Automatic translation is unavailable. The original English description is shown.',code:/^provider_http_\d+$/.test(e.code||'')?e.code:'translation_unavailable'},503);}}
    if(method==='POST'&&route==='/api/commute'){
     checkOrigin(request);const raw=await request.text();if(Buffer.byteLength(raw)>6000)return json({error:'Commute request is too large.'},413);
     let body;try{body=JSON.parse(raw);}catch{return json({error:'Enter a valid commute request.'},400);}
@@ -220,7 +220,7 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
     if(route==='/api/admin/brochures'&&method==='GET')return json(await brochures.list(check));
     if(method==='GET'&&id==='translation'&&parts.length===2){
      const language=url.searchParams.get('language');
-     if(!isBuyerLanguage(language)||language==='en')throw new AccessError('Choose a supported translation language.');
+     if(!isListingLanguage(language))throw new AccessError('Choose a supported translation language.');
      const state=await repository.read();
      check(state);
      const development=state.developments.find(row=>row.id===decodeURIComponent(parts[1]));

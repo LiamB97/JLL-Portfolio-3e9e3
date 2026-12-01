@@ -245,24 +245,24 @@ function App() {
                 : d.bedrooms.length ? `${bedroomLabel(d.bedrooms).replace('Studio',t('Studio'))} ${t("bedrooms")}` : t('To be confirmed');
               return <article className={`property-card-wrap${featured ? ' featured-card' : ''}`} key={d.id}><button className={`property-card ${selected === d.id ? 'selected' : ''}`} onClick={() => setSelected(d.id)}>
                 <div className="card-image"><DevelopmentPhoto development={d} loading="lazy"/>
-                  <span className={featured?"card-tag featured-tag":"card-tag"}>{yourFirstHome?'Potential scheme home':featured?<><Star size={14} fill="currentColor" aria-hidden="true"/>{t('Featured')}</>:d.sample ? t('Sample collection') : t(d.status)}</span>
+                  <span className={featured?"card-tag featured-tag":"card-tag"}>{yourFirstHome?t('Potential scheme home'):featured?<><Star size={14} fill="currentColor" aria-hidden="true"/>{t('Featured')}</>:d.sample ? t('Sample collection') : t(d.status)}</span>
                   {embedded&&<span className="card-arrow"><ArrowUpRight size={18}/></span>}
                 </div>
                 <div className="card-body">
                   <p className="card-area"><MapPin size={13} aria-hidden="true"/>{d.area}<span>· {d.postcode}</span></p>
                   <h2>{d.name}</h2>
-                  {commute&&commuteTimes[d.id]!==undefined&&<span className="commute-duration"><TrainFront size={13}/>{commuteTimes[d.id]} min commute</span>}
+                  {commute&&commuteTimes[d.id]!==undefined&&<span className="commute-duration"><TrainFront size={13}/>{t('{minutes} min commute',{minutes:commuteTimes[d.id]})}</span>}
                   <p className="card-beds">{!embedded&&<BedDouble size={15} aria-hidden="true"/>}{bedroomText}{propertyTypes.length>0&&<><span>·</span>{propertyTypes.map(ptype=>t(ptype)).join(' & ')}</>}</p>
                   <div className="card-bottom"><span>{beds?(beds==='0'?t('Studio'):t('{count} bedrooms',{count:Number(beds)}))+' '+t('Prices from'):t('Prices from')}
                     <strong>{price!==null?money(price):t('To be confirmed')}</strong>
                   </span><span className="explore">{t("View development")} <ArrowRight size={14}/></span></div>
                 </div>
-              </button><button className={favourites.ids.includes(d.id)?"save-card saved":"save-card"} aria-pressed={favourites.ids.includes(d.id)} aria-label={favourites.ids.includes(d.id)?`Remove ${d.name} from favourites`:`Save ${d.name} to favourites`} onClick={()=>toggleFavourite(d.id)}><Heart size={17} fill={favourites.ids.includes(d.id)?"currentColor":"none"}/></button></article>;
+              </button><button className={favourites.ids.includes(d.id)?"save-card saved":"save-card"} aria-pressed={favourites.ids.includes(d.id)} aria-label={t(favourites.ids.includes(d.id)?'Remove {name} from favourites':'Save {name} to favourites',{name:d.name})} onClick={()=>toggleFavourite(d.id)}><Heart size={17} fill={favourites.ids.includes(d.id)?"currentColor":"none"}/></button></article>;
             })}
           </div>}
         </section>}
       </div>
-      <div className="discovery-disclaimer">{embedded?<PortfolioEmbedNotice/>:<>{beds&&budget?'Only homes with a confirmed starting price for the selected bedroom count are shown. ':''}{items.some(d => d.sample) ? 'Preview collection · Illustrative stock and prices' : 'Prices & availability subject to broker confirmation'}</>}</div>
+      <div className="discovery-disclaimer">{embedded?<PortfolioEmbedNotice/>:<>{beds&&budget&&<>{t('Only homes with a confirmed starting price for the selected bedroom count are shown.')}{' '}</>}{t(items.some(d=>d.sample)?'Preview collection · Illustrative stock and prices':'Prices & availability subject to broker confirmation')}</>}</div>
     </main>}
     {/* The lean embed has no analytics collection or second consent prompt. */}
     {!embedded&&<AnalyticsConsent/>}

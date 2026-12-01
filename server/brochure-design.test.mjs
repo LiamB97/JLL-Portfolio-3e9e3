@@ -40,6 +40,20 @@ test('a translated brochure links to the same buyer language and the owning brok
   assert.ok(urls(doc,3).filter(url=>url.startsWith('https://wa.me')).some(url=>new URL(url).searchParams.get('text').startsWith('Merhaba')));
 });
 
+test('a Traditional Chinese brochure embeds its font and preserves the language on contact links', () => {
+  const [first] = input.items;
+  const data = {...input, language: 'zh-HK', title: '倫敦新盤精選', clientName: '陳小姐',
+    items: [{...first, description: '開放式單位，附設私人露台。', amenities: ['住客會所']}],
+    broker: {...input.broker, wechatId: 'test_broker'}};
+  assert.throws(() => generate(data), /language font could not load/);
+  const doc = buildBrochure(data, {...assets, scriptFont: b64('../public/fonts/noto-sans-hk-pdf.ttf'), map: mapFor(data.items)});
+  assert.equal(doc.getNumberOfPages(), 4);
+  assert.ok(doc.output().includes('/BaseFont /BrochureScript'), 'The PDF must use the embedded Traditional Chinese font.');
+  assert.match(urls(doc, 4).find(url => url.includes('contact=wechat')), /collection=shared-selection&lang=zh-HK&contact=wechat/);
+  const enquiry = urls(doc, 3).find(url => url.startsWith('https://wa.me'));
+  assert.match(new URL(enquiry).searchParams.get('text'), /安排參觀嗎/);
+});
+
 test('a named map and linked shortlist precede the development pages in broker order', () => {
   const doc = generate();
   assert.equal(doc.getNumberOfPages(), 6);

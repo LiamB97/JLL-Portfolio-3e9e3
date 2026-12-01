@@ -4,7 +4,8 @@ import {collectionInvitation,portfolioLink} from '../shared/sharing';
 import {buyerLanguage,buyerLanguages,collectionTitles,type BuyerLanguage} from '../shared/buyer-language';
 import {shareCopy} from '../shared/share-copy';
 import WhatsAppIcon from './WhatsAppIcon';
-import {useEffect, useState} from 'react';
+import WeChatIcon from './WeChatIcon';
+import {useEffect, useRef, useState} from 'react';
 import {Copy, ExternalLink, FileText, LockKeyhole, Plus, Star, Trash2} from 'lucide-react';
 import type {Development} from './types';
 import type {BrochureCollection, StaffCollection, StaffRequest, StaffUser} from './staff-types';
@@ -23,6 +24,8 @@ export default function StaffCollections({items, request, user, active = true, o
   const [editing, setEditing] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [message, setMessage] = useState('');
+  const [wechatDraft, setWeChatDraft] = useState('');
+  const wechatDraftField = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
@@ -47,6 +50,13 @@ export default function StaffCollections({items, request, user, active = true, o
     });
     return () => {current = false;};
   }, [active, request]);
+
+  useEffect(() => {
+    if (wechatDraft) {
+      wechatDraftField.current?.focus();
+      wechatDraftField.current?.select();
+    }
+  }, [wechatDraft]);
 
   async function save(rotate = false) {
     setBusy(true);
@@ -81,6 +91,7 @@ export default function StaffCollections({items, request, user, active = true, o
     setProtectedLink(false);
     setSavedVersion({fields: '', passwordProtected: false});
     setMessage('');
+    setWeChatDraft('');
   }
 
   function edit(collection: StaffCollection) {
@@ -100,10 +111,24 @@ export default function StaffCollections({items, request, user, active = true, o
     setLink(buyerLink(collection));
     setProtectedLink(Boolean(collection.passwordProtected));
     setMessage('');
+    setWeChatDraft('');
   }
 
-  function shareEvent(event: string, failure: string) {
-    void request('activity', {event, collectionId: editing}).catch(() => setMessage(failure));
+  function shareEvent(event: string, failure: string, collectionId = editing) {
+    void request('activity', {event, collectionId}).catch(() => setMessage(failure));
+  }
+
+  async function copyForWeChat(collection: StaffCollection) {
+    const draft = collectionInvitation(buyerLink(collection));
+    setWeChatDraft('');
+    try {
+      await navigator.clipboard.writeText(draft);
+      setMessage('WeChat message copied. Paste it into your conversation.');
+      shareEvent('collection_link_copy', 'WeChat message copied. Activity could not be saved.', collection.id);
+    } catch {
+      setWeChatDraft(draft);
+      setMessage('Select and copy the WeChat message below.');
+    }
   }
 
   async function remove(collection: StaffCollection) {
@@ -122,6 +147,7 @@ export default function StaffCollections({items, request, user, active = true, o
 
   function forgetCollections(ids: string[]) {
     const removed = new Set(ids);
+    setWeChatDraft('');
     setCollections(old => old.filter(row => !removed.has(row.id)));
     if (editing && removed.has(editing)) {
       fresh();
@@ -139,6 +165,9 @@ export default function StaffCollections({items, request, user, active = true, o
     return <>
       {canStartBrochure(collection) && <button className="primary collection-create-brochure" disabled={busy}
         aria-label={'Create brochure from ' + collection.title} onClick={() => onBrochure(collection)}><FileText size={17}/> Create brochure</button>}
+      <button type="button" disabled={busy} onClick={() => void copyForWeChat(collection)}>
+        <WeChatIcon size={17}/> Copy for WeChat
+      </button>
       <a href={buyerLink(collection)} target="_blank" rel="noopener noreferrer">Preview <ExternalLink size={13}/></a>
       <button disabled={busy} onClick={() => edit(collection)}>Edit & share</button>
       {!isAdmin && <button aria-label={'Delete ' + collection.title} onClick={() => void remove(collection)} disabled={busy}><Trash2 size={14}/> Remove</button>}
@@ -211,6 +240,9 @@ export default function StaffCollections({items, request, user, active = true, o
               setMessage('Buyer link copied.');
               shareEvent('collection_link_copy', 'Link copied, but the activity count could not be saved.');
             }).catch(() => setMessage('Select the link above and copy it manually.'))}><Copy size={15}/> Copy link</button>
+            {saved && <button type="button" onClick={() => void copyForWeChat(saved)}>
+              <WeChatIcon size={17}/> Copy for WeChat
+            </button>}
             <a className="whatsapp-action" href={'https://wa.me/?text=' + encodeURIComponent(collectionInvitation(link))} target="_blank" rel="noopener noreferrer"
               onClick={() => shareEvent('collection_whatsapp_click', 'WhatsApp opened, but the activity count could not be saved.')}>
               <WhatsAppIcon size={16}/> Share on WhatsApp
@@ -237,5 +269,9 @@ export default function StaffCollections({items, request, user, active = true, o
       </section>}
     </div>
     {message && <p role="status" className="admin-message">{message}</p>}
+    {wechatDraft && <div className="admin-panel collection-share">
+      <label>WeChat message<textarea ref={wechatDraftField} rows={4} readOnly dir="auto" value={wechatDraft}
+        onFocus={event => event.currentTarget.select()}/></label>
+    </div>}
   </section>;
 }

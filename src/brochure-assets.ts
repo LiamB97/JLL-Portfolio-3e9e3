@@ -14,7 +14,12 @@ function base64(bytes: Uint8Array) {
 }
 
 let fonts: Promise<{regular: string; semibold: string; light: string; serifItalic: string}> | undefined;
-const scriptFonts = new Map<'ar' | 'zh-CN', Promise<string>>();
+const scriptFontFiles: Partial<Record<BuyerLanguage, string>> = {
+  ar: 'noto-sans-arabic-pdf.ttf',
+  'zh-CN': 'noto-sans-sc-pdf.ttf',
+  'zh-HK': 'noto-sans-hk-pdf.ttf',
+};
+const scriptFonts = new Map<BuyerLanguage, Promise<string>>();
 
 async function loadFont(file: string, timeout = 15_000) {
   const response = await fetch('/fonts/' + file, {signal: AbortSignal.timeout(timeout)});
@@ -28,10 +33,11 @@ export async function brochureFonts(language: BuyerLanguage = 'en') {
     fonts = undefined;
     throw error;
   });
-  if (language !== 'ar' && language !== 'zh-CN') return fonts;
+  const file = scriptFontFiles[language];
+  if (!file) return fonts;
   let script = scriptFonts.get(language);
   if (!script) {
-    script = loadFont(language === 'ar' ? 'noto-sans-arabic-pdf.ttf' : 'noto-sans-sc-pdf.ttf', 30_000)
+    script = loadFont(file, 30_000)
       .catch(error => {scriptFonts.delete(language); throw error;});
     scriptFonts.set(language, script);
   }

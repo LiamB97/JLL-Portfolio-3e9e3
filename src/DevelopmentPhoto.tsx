@@ -19,7 +19,7 @@ export default function DevelopmentPhoto({development, photoIndex, loading, deco
     sizedDevelopmentPhoto(url, width), url,
   ]);
   const source = sources.find(url => !failed.has(url));
-  const alt = decorative || !source ? '' : development.sample ? 'Architectural illustration' : development.name;
+  const alt = decorative || !source ? '' : development.sample ? t('Architectural illustration') : development.name;
 
   return <>
     <img key={source} src={source ?? '/images/city.svg'} alt={alt} loading={loading}

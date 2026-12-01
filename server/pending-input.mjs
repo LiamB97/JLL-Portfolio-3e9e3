@@ -6,6 +6,7 @@ import {recordStaff} from './activity.mjs';
 import {validateDevelopment} from './model.mjs';
 import {duplicateDevelopment,rejectDuplicate} from './duplicates.mjs';
 import {collectPendingSource,emptyPendingData,intakeNotes} from './pending-source.mjs';
+import {listingLanguages} from '../shared/buyer-language.ts';
 
 const batchId='sales-team-2026-10';
 export function pendingIssues(data={}){
@@ -28,7 +29,7 @@ function partialData(raw){
  for(const key of ['lat','lng','priceFrom']){const value=raw[key]??null;if(value!==null&&(typeof value!=='number'||!Number.isFinite(value)))throw new AccessError(key+' must be a number or blank.');result[key]=value;}
  for(const key of ['bedrooms','propertyTypes','amenities','images','videos']){const list=raw[key]??[];if(!Array.isArray(list)||list.length>30)throw new AccessError(key+' must contain up to 30 items.');if(key==='bedrooms'){if(list.some(x=>!Number.isInteger(x)||x<0||x>10))throw new AccessError('Bedroom options must be whole numbers from 0 to 10.');result[key]=list;}else{if(list.some(x=>typeof x!=='string'))throw new AccessError(key+' must contain text.');result[key]=list.map(x=>x.trim().slice(0,2000)).filter(Boolean);}}
  result.unitPrices={};for(const [beds,price]of Object.entries(raw.unitPrices||{})){if(!/^(?:[0-9]|10)$/.test(beds)||!Number.isSafeInteger(price)||price<=0)throw new AccessError('Check the starting prices by bedroom count.');result.unitPrices[beds]=price;}
- result.translations={};for(const language of ['ar','zh-CN','tr']){const t=raw.translations?.[language];if(t&&typeof t.description==='string')result.translations[language]={description:t.description.slice(0,6000),amenities:Array.isArray(t.amenities)?t.amenities.filter(a=>typeof a==='string').slice(0,30).map(a=>a.slice(0,500)):[]};}
+ result.translations={};for(const {value:language} of listingLanguages){const t=raw.translations?.[language];if(t&&typeof t.description==='string')result.translations[language]={description:t.description.slice(0,6000),amenities:Array.isArray(t.amenities)?t.amenities.filter(a=>typeof a==='string').slice(0,30).map(a=>a.slice(0,500)):[]};}
  result._locationApproximate=raw._locationApproximate===true;result._requiresReview=true;result.sample=false;return result;
 }
 export function pendingInputService(repository,{sourceRequests=requests,preparedBatch=prepared,collect=collectPendingSource,now=()=>new Date().toISOString()}={}){

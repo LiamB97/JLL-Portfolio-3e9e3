@@ -107,7 +107,7 @@ function heroFadePng(photoHeight: number, bottomFadeStart: number) {
 export function buildBrochure(input: BrochureInput, assets: BrochureAssets) {
   const language = input.language ?? 'en';
   const copy = brochureCopy(language);
-  if ((language === 'ar' || language === 'zh-CN') && !assets.scriptFont) throw Error('The brochure language font could not load.');
+  if ((language === 'ar' || language.startsWith('zh-')) && !assets.scriptFont) throw Error('The brochure language font could not load.');
   const priceLabel = (price: number | null) => price === null ? copy('unknown') : money.format(price % 1000 === 999 ? price + 1 : price);
   const bedLabel = (beds: number) => beds === 0 ? copy('studio') : beds === 1 ? copy('oneBed') : copy('beds', {count: beds});
   function bedRange(development: Development) {

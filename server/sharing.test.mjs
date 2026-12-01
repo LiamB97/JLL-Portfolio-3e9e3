@@ -24,10 +24,11 @@ test('brochure WhatsApp and email links open their services with broker attribut
 
 test('translated collection and brochure messages preserve the buyer language in every link',()=>{
  const origin='https://portfolio.example',home={id:'home-1',name:'First Home',area:'Chelsea'};
- for(const [language,salutation] of [['zh-CN','您好'],['tr','Merhaba'],['ar','مرحباً']]){
+ for(const [language,salutation] of [['zh-CN','您好'],['zh-HK','您好'],['tr','Merhaba'],['ar','مرحباً']]){
   const link=origin+'/?collection=selected&lang='+language;
   assert.ok(collectionInvitation(link).endsWith(link));
   assert.ok(!collectionInvitation(link).startsWith(portfolioInvitation));
+  if(language==='zh-HK')assert.equal(collectionInvitation(link),'為您精選的倫敦新盤，歡迎按連結瀏覽。\n'+link);
   const email=portfolioEmail(link,[home],'Selected homes');
   assert.ok(email.body.startsWith(salutation));
   assert.ok(email.body.includes('development=home-1&collection=selected&lang='+language));

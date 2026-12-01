@@ -771,8 +771,9 @@ test('optional WeChat details and the chosen buyer language follow the collectio
  assert.equal(buyer.broker.wechatQr,qr);
  assert.equal(buyer.broker.email,undefined);
  assert.equal((await e.call('admin/collections/'+collection.data.id,{actor:broker,method:'POST',body:{...body,language:'invalid'}})).status,422);
- const edited=await e.call('admin/collections/'+collection.data.id,{actor:broker,method:'POST',body:{...body,passwordAction:undefined,language:'ar'}});
- assert.equal(edited.status,200);assert.equal(edited.data.language,'ar');
+ const edited=await e.call('admin/collections/'+collection.data.id,{actor:broker,method:'POST',body:{...body,passwordAction:undefined,language:'zh-HK'}});
+ assert.equal(edited.status,200);assert.equal(edited.data.language,'zh-HK');
+ assert.equal((await e.call(path,{buyerCookie:opened.cookie})).data.collection.language,'zh-HK');
  assert.equal((await e.call('admin/profile',{actor:broker,method:'POST',body:{wechatId:'',wechatQr:''}})).status,200);
  assert.equal((await e.call(path,{buyerCookie:opened.cookie})).data.broker.wechatId,undefined);
 });
@@ -781,7 +782,7 @@ test('brokers can save brochure language and translate selected listing data thr
  const calls=[];
  const e=environment({translations:async (item,language)=>{
   calls.push([item.id,language]);
-  return {description:'已审核的项目说明。',amenities:['靠近车站']};
+  return {description:language==='zh-HK'?'已審閱的樓盤介紹。':'已审核的项目说明。',amenities:[]};
  }});
  const admin=await e.owner(),broker=await e.broker(admin);
  const input={title:'伦敦新住宅',developmentIds:[samples[0].id],language:'zh-CN'};
@@ -792,7 +793,16 @@ test('brokers can save brochure language and translate selected listing data thr
  const route='admin/brochures/translation/'+samples[0].id+'?language=zh-CN';
  assert.equal((await e.call(route)).status,401);
  assert.equal((await e.call(route,{actor:broker})).data.description,'已审核的项目说明。');
- assert.deepEqual(calls,[[samples[0].id,'zh-CN']]);
+ const saved=await e.call('admin/brochures',{actor:broker,method:'POST',body:{config:{...input,title:'倫敦新盤精選',language:'zh-HK'}}});
+ assert.equal(saved.status,200);
+ assert.equal(saved.data.config.language,'zh-HK');
+ const traditional=`translations/${samples[0].id}?language=zh-HK`;
+ const publicTranslation=await e.call(traditional);
+ assert.equal(publicTranslation.status,200);
+ assert.equal(publicTranslation.data.description,'已審閱的樓盤介紹。');
+ const staffTranslation=await e.call(route.replace('zh-CN','zh-HK'),{actor:broker});
+ assert.equal(staffTranslation.data.description,'已審閱的樓盤介紹。');
+ assert.deepEqual(calls,[[samples[0].id,'zh-CN'],[samples[0].id,'zh-HK'],[samples[0].id,'zh-HK']]);
 });
 
 test('broker portraits save only to the signed-in profile, persist and can be removed',async()=>{

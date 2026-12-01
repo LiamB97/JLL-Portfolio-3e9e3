@@ -21,6 +21,16 @@ export const shareCopy = {
     brochure: '我为您整理了一份伦敦住宅精选：《{title}》。',
     online: '在线查看住宅精选：',
   },
+  'zh-HK': {
+    invite: '為您精選的倫敦新盤，歡迎按連結瀏覽。', subject: '仲量聯行倫敦新盤精選',
+    privateSubject: '您的仲量聯行私人瀏覽連結', greeting: '您好！', signoff: '順祝安好',
+    picks: '以下是為您精選的項目，歡迎瀏覽：',
+    portfolio: '歡迎瀏覽精選新盤、儲存心儀項目，並了解倫敦各區的交通配套。',
+    contact: '如有查詢，歡迎使用樓盤頁面上的聯絡方式，或回覆此電郵。',
+    contactOptions: '如有查詢，歡迎使用樓盤頁面上的聯絡方式，或回覆此電郵。',
+    brochure: '我為您整理了以下倫敦新盤精選：《{title}》。',
+    online: '網上瀏覽樓盤精選：',
+  },
   tr: {
     invite: 'JLL Yeni Konut Portföyünü Keşfedin', subject: 'JLL Yeni Konut Portföyünüz', privateSubject: 'Size özel JLL portföy bağlantısı',
     greeting: 'Merhaba,', signoff: 'Saygılarımla',
