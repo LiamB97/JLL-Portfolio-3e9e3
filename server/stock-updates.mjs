@@ -4,9 +4,12 @@ import {sourceFieldName} from '../shared/source-review.ts';
 import {sameSourceValue,sourceFields} from './source-review.mjs';
 
 const timeZone = 'Europe/London';
-const londonHour = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', hourCycle: 'h23', timeZone});
+const londonTime = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone});
 const londonDate = new Intl.DateTimeFormat('en-GB', {dateStyle: 'long', timeZone});
 const londonDay = new Intl.DateTimeFormat('sv-SE', {year: 'numeric', month: '2-digit', day: '2-digit', timeZone});
+const firstScanHour = '06';
+const retryScanHour = '09';
+const missingRetryReportTime = '09:10';
 const retryWindow = 20 * 60 * 60 * 1000;
 const workspace = 'https://digitalportfolio.live.jll.com/?staff=developments#admin';
 const gbp = new Intl.NumberFormat('en-GB', {style: 'currency', currency: 'GBP', maximumFractionDigits: 0});
@@ -15,7 +18,8 @@ const emptyFields = {images: [], videos: [], amenities: [], translations: {}, so
 const price = value => value ? gbp.format(value) : 'Unconfirmed';
 const getEmailSetting = name => globalThis.Netlify?.env?.get(name) ?? process.env[name];
 
-export const isDailyStockScanTime = date => londonHour.format(date) === '06';
+const londonHour = date => londonTime.format(date).slice(0, 2);
+export const isDailyStockScanTime = date => [firstScanHour, retryScanHour].includes(londonHour(date));
 
 export function stockUpdateEmailSettings() {
   return {
@@ -25,11 +29,33 @@ export function stockUpdateEmailSettings() {
   };
 }
 
-export function dailyStockScan(state, now) {
+function scheduledScansToday(state, now) {
   const day = londonDay.format(now);
-  const runs = (state.stockRefreshRuns ?? []).filter(run =>
-    run.trigger === 'scheduled' && run.status !== 'superseded' && londonDay.format(new Date(run.at)) === day);
-  return runs.find(run => run.email) ?? runs.find(run => run.status === 'completed') ?? runs[0];
+  return (state.stockRefreshRuns ?? []).filter(run =>
+    run.trigger === 'scheduled' && londonDay.format(new Date(run.at)) === day);
+}
+
+export async function claimScheduledStockScan(repository, now) {
+  if (!isDailyStockScanTime(now)) return false;
+  const slot = now.toISOString().slice(0, 13);
+  const hour = londonHour(now);
+  const canScan = state => state.lastStockScanSlot !== slot && !scheduledScansToday(state, now).some(run =>
+    run.status === 'completed' || londonHour(new Date(run.at)) === hour);
+  if (!canScan(await repository.read())) return false;
+  return repository.update(state => {
+    if (!canScan(state)) return false;
+    state.lastStockScanSlot = slot;
+    return true;
+  });
+}
+
+const isRetryScan = run => run.trigger === 'scheduled' && londonHour(new Date(run.at)) >= retryScanHour;
+
+function dailyStockScan(state, now) {
+  const runs = scheduledScansToday(state, now).filter(run => run.status !== 'superseded');
+  // Give the scheduled retry time to record an outcome before reporting a missing result.
+  return runs.find(run => run.email) ?? runs.find(run => run.status === 'completed')
+    ?? runs.find(isRetryScan) ?? (londonTime.format(now) >= missingRetryReportTime ? runs[0] : undefined);
 }
 
 export function stockUpdateEmailStatus(run, now = Date.now()) {
@@ -41,14 +67,16 @@ export function stockUpdateEmailStatus(run, now = Date.now()) {
 function stockUpdateMessage(run) {
   const stamp = londonDate.format(new Date(run.at));
   const delivery = {id: run.email.id, from: run.email.from, to: run.email.to};
+  const scan = isRetryScan(run) ? 'The 9 a.m. UK retry of the JLL website scan' : 'The scheduled JLL website scan';
   if (run.status === 'failed') {
     const reason = run.note?.replace(/; existing stock was kept\.?$/i, '.') ?? 'The website stock could not be read.';
     return {
       ...delivery,
       subject: `JLL portfolio stock scan failed · ${stamp}`,
       text: [
-        `The scheduled JLL website scan on ${stamp} could not complete.`,
+        `${scan} on ${stamp} could not complete.`,
         reason,
+        ...(run.email.retryMissing ? ['The 9 a.m. UK retry did not record a result.'] : []),
         'This scan applied no changes to the portfolio.',
         `Open Website stock updates for the scan history. ${workspace}`,
       ].join('\n\n'),
@@ -64,7 +92,7 @@ function stockUpdateMessage(run) {
     ...delivery,
     subject: `JLL portfolio stock scan · ${stamp}`,
     text: [
-      `The ${stamp} JLL website scan checked ${run.imported} listings. ${result}`,
+      `${scan} on ${stamp} checked ${run.imported} listings. ${result}`,
       ...added.map(({name}) => `• ${name} — added from the JLL website.`),
       ...changed.map(({name, updated}) => `• ${name} — ${updated.map(sourceFieldName).join(', ')} updated from the JLL website.`),
       ...reviews.map(({name, review}) => `• ${name} — kept manual values for ${review.map(sourceFieldName).join(', ')}. These differences are ready to review.`),
@@ -82,7 +110,7 @@ export async function sendStockUpdateDigest(repository, {from, to, send, state, 
   const run = candidate.email ? candidate : await repository.update(next => {
     const current = dailyStockScan(next, time);
     if (!current) return null;
-    current.email ??= {id: `daily-${londonDay.format(time)}`, from, to};
+    current.email ??= {id: `daily-${londonDay.format(time)}`, from, to, retryMissing: current.status === 'failed' && !isRetryScan(current)};
     return current;
   });
   if (stockUpdateEmailStatus(run, time) !== 'pending') return false;

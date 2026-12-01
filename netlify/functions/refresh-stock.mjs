@@ -1,14 +1,13 @@
 import {engagementRepository} from '../../server/engagement-store.mjs';
 import {portfolioRepository,refreshPortfolio} from '../../server/netlify-store.mjs';
-import {dailyStockScan,isDailyStockScanTime} from '../../server/stock-updates.mjs';
+import {claimScheduledStockScan} from '../../server/stock-updates.mjs';
 import {fetchSource} from '../../server/sync.mjs';
 
 export default async function handler(_request, context) {
   if (context?.deploy?.context !== 'production') return new Response(null, {status: 204});
   const now = new Date();
-  if (!isDailyStockScanTime(now)) return new Response(null, {status: 204});
   const repository = portfolioRepository();
-  if (dailyStockScan(await repository.read(), +now)) return new Response(null, {status: 204});
+  if (!await claimScheduledStockScan(repository, now)) return new Response(null, {status: 204});
 
   let failed = false;
   try {
@@ -17,6 +16,7 @@ export default async function handler(_request, context) {
   } catch (error) {
     failed = true;
     console.error('Scheduled JLL refresh failed; stock preserved:', error.message);
+    if (error.sourceRequestId) console.error('JLL website request reference:', error.sourceRequestId);
   }
 
   try {
@@ -27,5 +27,5 @@ export default async function handler(_request, context) {
   return failed ? new Response('Refresh failed; existing stock preserved.', {status: 502}) : new Response(null, {status: 204});
 }
 
-// One of these UTC slots is 06:00 in London throughout the year.
-export const config = {schedule: '0 5,6 * * *'};
+// These UTC slots cover 06:00 and 09:00 London time in GMT and BST.
+export const config = {schedule: '0 5,6,8,9 * * *'};

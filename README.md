@@ -28,9 +28,9 @@ To enable delivery, set `DEVELOPMENT_REVIEW_RESEND_API_KEY` as a secret and `DEV
 
 ## Daily website stock update
 
-The production Netlify function scans the JLL Residential website at **6 a.m. UK time** in GMT and BST. In **Developments → Website stock updates**, stock managers can see what the scan applied, what it retained and which manual values need review. Development consultants see the results for their assignments.
+The production Netlify function scans the JLL Residential website at **6 a.m. UK time** and retries at **9 a.m. UK time** if the first scan fails or does not complete. Both times follow GMT and BST. In **Developments → Website stock updates**, stock managers can see what the scan applied, what it retained and which manual values need review. Development consultants see the results for their assignments.
 
-The scheduled scan emails one daily summary with the applied changes, fields awaiting review or the reason the scan could not complete. Staff edits to published stock queue a separate alert with the editor, development and changed fields. Alerts are checked for delivery every five minutes. Admins can send examples for both formats from **Website stock updates**.
+The scheduled scan emails one daily summary after the successful scan or the 9 a.m. retry. The email lists applied changes, fields awaiting review or the reason the scan could not complete. Staff edits to published stock queue a separate alert with the editor, development and changed fields. Alerts are checked for delivery every five minutes. Admins can send examples for both formats from **Website stock updates**.
 
 In Netlify's production Functions environment, set `STOCK_UPDATE_FROM` to an address on a [verified Resend sending domain](https://resend.com/docs/dashboard/domains/introduction), `STOCK_UPDATE_TO` to the alert recipient and `STOCK_UPDATE_RESEND_API_KEY` to a key with Sending access for that domain. Mark the API key as a secret and redeploy. Development review reminders are configured separately.
 

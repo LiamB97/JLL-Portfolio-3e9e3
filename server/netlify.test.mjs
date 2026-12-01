@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomBytes} from 'node:crypto';
 import {portfolioRepository,ConflictError,refreshPortfolio,applyStockSnapshot} from './netlify-store.mjs';import {createNetlifyApi} from './netlify-api.mjs';import {samples} from './model.mjs';
 import {config as stockSchedule} from '../netlify/functions/refresh-stock.mjs';
-import {isDailyStockScanTime,sendConfiguredStockExamples,sendStaffStockAlerts,sendStockUpdateDigest,stockUpdateEmailStatus} from './stock-updates.mjs';
+import {claimScheduledStockScan,isDailyStockScanTime,sendConfiguredStockExamples,sendStaffStockAlerts,sendStockUpdateDigest,stockUpdateEmailStatus} from './stock-updates.mjs';
 import {resendMailer} from './resend.mjs';
 function memoryStore(){let entry=null,version=0;return{async getWithMetadata(){return entry?{data:structuredClone(entry),etag:String(version)}:null;},async setJSON(key,data,options){if(options.onlyIfNew&&entry||options.onlyIfMatch&&options.onlyIfMatch!==String(version))return{modified:false};entry=structuredClone(data);version++;return{modified:true,etag:String(version)};}};}
 test('Netlify storage preserves all concurrent edits using conditional writes',async()=>{const store=memoryStore();const repo=portfolioRepository(store);const initial=(await repo.read()).developments.length;await Promise.all([repo.update(s=>s.developments.push({...samples[0],id:'one'})),repo.update(s=>s.developments.push({...samples[0],id:'two'}))]);const next=await portfolioRepository(store).read();assert.equal(next.developments.length,initial+2);assert.ok(next.developments.some(d=>d.id==='one'));assert.ok(next.developments.some(d=>d.id==='two'));});
@@ -33,17 +33,30 @@ test('daily scans record missing photography and failures without removing live 
  assert.deepEqual(afterFailure.developments,beforeFailure.developments);
  assert.deepEqual(afterFailure.lastSync,beforeFailure.lastSync);
 });
-test('the UTC schedule scans once at 6 a.m. in London across both clock changes',()=>{
+test('the UTC schedule covers 6 a.m. and 9 a.m. in London across both clock changes',()=>{
  const utcHours=stockSchedule.schedule.split(' ')[1].split(',').map(hour=>hour.padStart(2,'0'));
  const dates={
-  '2026-03-28':'06',
-  '2026-03-29':'05',
-  '2026-10-24':'05',
-  '2026-10-25':'06',
+  '2026-03-28':['06','09'],
+  '2026-03-29':['05','08'],
+  '2026-10-24':['05','08'],
+  '2026-10-25':['06','09'],
  };
  for(const [date,expected] of Object.entries(dates)){
-  assert.deepEqual(utcHours.filter(hour=>isDailyStockScanTime(new Date(`${date}T${hour}:00:00Z`))),[expected]);
+  assert.deepEqual(utcHours.filter(hour=>isDailyStockScanTime(new Date(`${date}T${hour}:00:00Z`))),expected);
  }
+});
+test('each stock scan slot is claimed once and a completed morning scan skips the retry',async()=>{
+ const repo=portfolioRepository(memoryStore());
+ const claim=at=>claimScheduledStockScan(repo,new Date(at));
+ const first='2026-12-01T06:01:00Z',retry='2026-12-01T09:01:00Z';
+ assert.equal(await claim('2026-12-01T08:01:00Z'),false);
+ assert.equal((await Promise.all([claim(first),claim(first)])).filter(Boolean).length,1);
+ await repo.update(state=>{state.stockRefreshRuns=[{at:first,trigger:'scheduled',status:'failed'}];});
+ assert.equal(await claim(first),false);
+ assert.equal((await Promise.all([claim(retry),claim(retry)])).filter(Boolean).length,1);
+ await repo.update(state=>{state.stockRefreshRuns.unshift({at:'2026-12-02T06:02:00Z',trigger:'scheduled',status:'completed'});});
+ assert.equal(await claim('2026-12-02T09:01:00Z'),false);
+ assert.equal(await claim('2026-12-03T09:01:00Z'),true);
 });
 test('scheduled stock emails describe applied changes and retry with the same message',async()=>{
  const repo=portfolioRepository(memoryStore());
@@ -73,7 +86,7 @@ test('scheduled stock emails describe applied changes and retry with the same me
  assert.match(requests[1].body.text,/Digest home .* Development starting price updated from the JLL website/);
  assert.match(requests[1].body.text,/Existing photography or listings were kept/);
 });
-test('daily stock emails confirm unchanged stock and report one failure after repeated attempts',async()=>{
+test('daily stock emails confirm unchanged stock and wait for a failed morning scan to retry',async()=>{
  const repo=portfolioRepository(memoryStore());
  const day=Date.parse('2026-12-01T06:00:00Z');
  const messages=[];
@@ -87,18 +100,32 @@ test('daily stock emails confirm unchanged stock and report one failure after re
  assert.match(messages[0].text,/checked 72 listings\. No listing changes were applied/);
  const tomorrow=day+86_400_000;
  const failed={trigger:'scheduled',status:'failed',note:'JLL returned HTTP 403; existing stock was kept.',changes:[]};
- await repo.update(state=>{
-  state.stockRefreshRuns.unshift(
-   {...failed,at:new Date(tomorrow+6000).toISOString()},
-   {...failed,at:new Date(tomorrow).toISOString()}
-  );
- });
- assert.equal(await notify(tomorrow+10*60_000),true);
- assert.equal(await notify(tomorrow+15*60_000),false);
+ await repo.update(state=>{state.stockRefreshRuns.unshift({...failed,at:new Date(tomorrow).toISOString()});});
+ assert.equal(await notify(tomorrow+10*60_000),false);
+ const retry=tomorrow+3*3_600_000;
+ assert.equal(await notify(retry),false);
+ await repo.update(state=>{state.stockRefreshRuns.unshift({...failed,at:new Date(retry+60_000).toISOString()});});
+ assert.equal(await notify(retry+5*60_000),true);
+ assert.equal(await notify(retry+10*60_000),false);
  assert.match(messages[1].subject,/stock scan failed/);
+ assert.match(messages[1].text,/9 a\.m\. UK retry/);
  assert.match(messages[1].text,/HTTP 403/);
  assert.match(messages[1].text,/applied no changes/);
- assert.equal(messages.length,2);
+
+ const recovered=tomorrow+86_400_000;
+ await repo.update(state=>{state.stockRefreshRuns.unshift(
+  {...unchanged,at:new Date(recovered+3*3_600_000+60_000).toISOString()},
+  {...failed,at:new Date(recovered).toISOString()},
+ );});
+ assert.equal(await notify(recovered+3*3_600_000+5*60_000),true);
+ assert.match(messages[2].text,/9 a\.m\. UK retry.*checked 72 listings/);
+
+ const missed=tomorrow+2*86_400_000;
+ await repo.update(state=>{state.stockRefreshRuns.unshift({...failed,at:new Date(missed).toISOString()});});
+ assert.equal(await notify(missed+3*3_600_000+5*60_000),false);
+ assert.equal(await notify(missed+3*3_600_000+10*60_000),true);
+ assert.match(messages[3].text,/retry did not record a result/);
+ assert.equal(messages.length,4);
 });
 test('the staff stock alert worker retries with the same delivery ID and removes accepted jobs',async()=>{
  const repo=portfolioRepository(memoryStore()),now=Date.now();
