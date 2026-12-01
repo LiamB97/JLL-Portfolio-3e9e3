@@ -84,7 +84,7 @@ export default function SourceReview({refreshKey,request,onChange,canResolve=tru
     {report?.emailConfigured !== undefined && <details>
       <summary>Send example stock emails</summary>
       {report.emailConfigured ? <form onSubmit={event => {event.preventDefault(); void sendExamples();}}>
-        <p>Send a website scan example and a staff stock change example to the stock alert address.</p>
+        <p>Send example website scan and staff stock digest emails to the stock alert address.</p>
         <label>Additional recipient <input type="email" value={additionalEmail} maxLength={254}
           onChange={event => setAdditionalEmail(event.target.value)}/></label>
         <button type="submit" disabled={sendingExamples}>{sendingExamples ? 'Sending…' : 'Send example emails'}</button>

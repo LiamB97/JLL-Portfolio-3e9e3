@@ -320,8 +320,10 @@ test('stock alerts record meaningful edits and the admin can send both example t
  const changed=await e.repository.read();
  const [job]=changed.staffStockMail;
  assert.equal(job.to,'alerts@example.test');
- assert.match(job.text,/Studio: Unconfirmed → £325,000/);
- assert.match(job.text,/2-bed: £600,000 → £615,000/);
+ assert.equal(job.staffName,consultant.user.name);
+ assert.equal(job.changes[0].id,developmentId);
+ assert.ok(job.changes[0].details.includes('Studio: Unconfirmed → £325,000'));
+ assert.ok(job.changes[0].details.includes('2-bed: £600,000 → £615,000'));
  const version=changed.developmentReviews[0].version;
  assert.equal((await e.call(reviewPath,{actor:consultant,method:'POST',body:{...prices,version,addBedrooms:[],expectedBedrooms:[0,1,2],expectedUnitPrices:prices.unitPrices}})).status,200);
  assert.equal((await e.call(reviewPath,{actor:consultant,method:'POST',body:{action:'confirm',version,developmentId}})).status,200);
@@ -335,6 +337,8 @@ test('stock alerts record meaningful edits and the admin can send both example t
  const [delivery]=fakeDelivery;
  assert.deepEqual(delivery.messages.map(message=>message.to),['alerts@example.test','alerts@example.test','test@example.test','test@example.test']);
  assert.ok(delivery.messages.every(message=>message.subject.startsWith('[TEST] ')&&message.text.startsWith('Example only.')));
+ assert.match(delivery.messages[1].subject,/stock digest/);
+ assert.match(delivery.messages[1].text,/Example Gardens[\s\S]*Example development consultant[\s\S]*Example stock manager/);
  assert.equal((await e.repository.read()).staffStockMail.length,1);
 });
 

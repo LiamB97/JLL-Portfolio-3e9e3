@@ -1,6 +1,6 @@
 import {portfolioRepository} from '../../server/netlify-store.mjs';
 import {resendMailer,sendResendExamples} from '../../server/resend.mjs';
-import {sendConfiguredStockExamples,sendStaffStockAlerts,sendStockUpdateDigest,stockUpdateEmailSettings} from '../../server/stock-updates.mjs';
+import {sendConfiguredStockExamples,sendStaffStockDigest,sendStockUpdateDigest,stockUpdateEmailSettings} from '../../server/stock-updates.mjs';
 
 export default async function handler(_request, context) {
   const {apiKey, from, to} = stockUpdateEmailSettings();
@@ -20,9 +20,10 @@ export default async function handler(_request, context) {
   } catch (error) {
     console.error('Configured stock example emails will retry:', error.message);
   }
-  const result = await sendStaffStockAlerts(repository, {state, send: resendMailer(apiKey, 'staff-stock-change')});
-  if (result.expired) console.error(`${result.expired} staff stock alert(s) expired before delivery was confirmed.`);
-  if (result.pending) console.log(`${result.pending} staff stock alert(s) pending delivery.`);
+  const result = await sendStaffStockDigest(repository, {state, send: resendMailer(apiKey, 'staff-stock-digest')});
+  if (result.sent) console.log(`Resend accepted ${result.sent} staff stock digest(s).`);
+  if (result.expired) console.error(`${result.expired} staff stock digest(s) expired before delivery was confirmed.`);
+  if (result.pending) console.log(`${result.pending} staff stock digest(s) pending delivery.`);
   return new Response(null, {status: 204});
 }
 

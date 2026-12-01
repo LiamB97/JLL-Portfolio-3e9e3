@@ -10,6 +10,7 @@ const londonDay = new Intl.DateTimeFormat('sv-SE', {year: 'numeric', month: '2-d
 const firstScanHour = '06';
 const retryScanHour = '09';
 const missingRetryReportTime = '09:10';
+const staffStockDigestTimes = ['09:00', '12:00', '17:00'];
 const retryWindow = 20 * 60 * 60 * 1000;
 const workspace = 'https://digitalportfolio.live.jll.com/?staff=developments#admin';
 const gbp = new Intl.NumberFormat('en-GB', {style: 'currency', currency: 'GBP', maximumFractionDigits: 0});
@@ -145,14 +146,31 @@ function describeFields(before, after) {
   });
 }
 
-function staffStockMessage({from, to}, staffName, changes, queuedAt = Date.now()) {
+function staffStockDigestMessage({from, to}, edits, slotLabel) {
+  const developments = new Map();
+  const earlierEdits = [];
+  for (const edit of [...edits].sort((a, b) => a.queuedAt - b.queuedAt)) {
+    if (!edit.changes) {
+      // An email already queued before the digest rollout still belongs in the next batch.
+      earlierEdits.push(edit.text.split('\n\nOpen Developments to check the listing: ')[0]);
+      continue;
+    }
+    const time = `${londonDate.format(edit.queuedAt)} at ${londonTime.format(edit.queuedAt)}`;
+    for (const {id, name, details} of edit.changes) {
+      const group = developments.get(id) ?? {name, lines: []};
+      group.name = name;
+      group.lines.push(`${edit.staffName} · ${time}`, ...details.map(detail => `  • ${detail}`));
+      developments.set(id, group);
+    }
+  }
   return {
-    id: randomUUID(), queuedAt, from, to,
-    subject: changes.length === 1 ? `JLL portfolio stock changed · ${changes[0].name}` : `JLL portfolio stock changed · ${changes.length} developments`,
+    id: randomUUID(), from, to,
+    subject: `JLL portfolio stock digest · ${slotLabel}`,
     text: [
-      `${staffName} updated published stock in the JLL portfolio.`,
-      ...changes.map(({name, details}) => `• ${name}\n  ${details.join('\n  ')}`),
-      `Open Developments to check the listing: ${workspace}`,
+      `${edits.length} staff ${edits.length === 1 ? 'edit' : 'edits'} to published stock · ${slotLabel} UK time`,
+      ...Array.from(developments.values(), ({name, lines}) => [name, ...lines].join('\n')),
+      ...earlierEdits,
+      `Open Developments to review the updates. ${workspace}`,
     ].join('\n\n'),
   };
 }
@@ -170,41 +188,76 @@ export function staffStockAlertRepository(repository, email, currentActor) {
       for (const [id, development] of after) {
         const saved = before.get(id);
         const details = saved ? describeFields(saved, development) : ['Added to the portfolio.'];
-        if (details.length) changes.push({name: development.name, details});
+        if (details.length) changes.push({id, name: development.name, details});
       }
       for (const [id, development] of before) {
-        if (!after.has(id)) changes.push({name: development.name, details: ['Removed from the portfolio.']});
+        if (!after.has(id)) changes.push({id, name: development.name, details: ['Removed from the portfolio.']});
       }
       if (changes.length) {
         state.staffStockMail ??= [];
-        state.staffStockMail.push(staffStockMessage(email, actor.name, changes));
+        state.staffStockMail.push({id: randomUUID(), queuedAt: Date.now(), from: email.from, to: email.to, staffName: actor.name, changes});
       }
       return result;
     }),
   };
 }
 
-export async function sendStaffStockAlerts(repository, {send, state, now = Date.now}) {
-  const {staffStockMail = []} = state ?? await repository.read();
-  const cutoff = now() - retryWindow;
-  const finished = new Set(staffStockMail.filter(email => email.queuedAt <= cutoff).map(email => email.id));
-  const expired = finished.size;
-  let sent = 0;
-  for (const email of staffStockMail.filter(item => !finished.has(item.id)).slice(0, 4)) {
-    try {
-      await send(email);
-    } catch {
-      break;
-    }
-    finished.add(email.id);
-    sent++;
-  }
-  if (finished.size) {
-    await repository.update(state => {
-      state.staffStockMail = (state.staffStockMail ?? []).filter(email => !finished.has(email.id));
+function dueStaffStockEdits(state, slot) {
+  if (!slot || (state.lastStaffStockDigestSlot ?? '') >= slot.key) return [];
+  // Edits on or after the scheduled time belong to the next digest, even if the job starts late.
+  return (state.staffStockMail ?? []).filter(edit =>
+    `${londonDay.format(edit.queuedAt)}T${londonTime.format(edit.queuedAt)}` < slot.key);
+}
+
+export async function sendStaffStockDigest(repository, {send, state, now = Date.now}) {
+  const time = now();
+  const localTime = londonTime.format(time);
+  const cutoff = staffStockDigestTimes.findLast(hour => hour <= localTime);
+  const slot = cutoff && {key: `${londonDay.format(time)}T${cutoff}`, label: `${londonDate.format(time)} · ${cutoff}`};
+  const snapshot = state ?? await repository.read();
+  let digest = snapshot.staffStockDigest;
+  if (!digest && dueStaffStockEdits(snapshot, slot).length) {
+    digest = await repository.update(next => {
+      if (next.staffStockDigest) return next.staffStockDigest;
+      const edits = dueStaffStockEdits(next, slot);
+      if (!edits.length) return null;
+      const byRecipient = new Map();
+      for (const edit of edits) {
+        const key = JSON.stringify([edit.from, edit.to]);
+        if (!byRecipient.has(key)) byRecipient.set(key, []);
+        byRecipient.get(key).push(edit);
+      }
+      const messages = Array.from(byRecipient.values(), group => staffStockDigestMessage(group[0], group, slot.label));
+      const batched = new Set(edits.map(edit => edit.id));
+      next.staffStockMail = next.staffStockMail.filter(edit => !batched.has(edit.id));
+      next.lastStaffStockDigestSlot = slot.key;
+      next.staffStockDigest = {slot: slot.key, preparedAt: time, messages};
+      return next.staffStockDigest;
     });
   }
-  return {sent, expired, pending: staffStockMail.length - finished.size};
+  if (!digest) return {sent: 0, expired: 0, pending: 0};
+
+  const finished = new Set();
+  const expired = time - digest.preparedAt >= retryWindow ? digest.messages.length : 0;
+  if (!expired) {
+    // Reuse the reserved payload and ID when delivery is interrupted or two invocations overlap.
+    for (const message of digest.messages.slice(0, 4)) {
+      try {
+        await send(message);
+      } catch {
+        break;
+      }
+      finished.add(message.id);
+    }
+  }
+  if (finished.size || expired) {
+    await repository.update(next => {
+      if (next.staffStockDigest?.slot !== digest.slot) return;
+      next.staffStockDigest.messages = next.staffStockDigest.messages.filter(message => !finished.has(message.id));
+      if (expired || !next.staffStockDigest.messages.length) delete next.staffStockDigest;
+    });
+  }
+  return {sent: finished.size, expired, pending: digest.messages.length - finished.size - expired};
 }
 
 export function stockEmailExamples({from, to}, additionalEmail, now = Date.now()) {
@@ -216,11 +269,17 @@ export function stockEmailExamples({from, to}, additionalEmail, now = Date.now()
       {kind: 'matched', name: 'Example Gardens', updated: ['images', 'description'], review: ['bedrooms']},
     ],
   });
-  const staff = staffStockMessage({from, to}, 'Example development consultant', [{
-    name: 'Example Gardens',
-    details: describeFields({priceFrom: 575000, bedrooms: [1, 2], unitPrices: {1:575000,2:600000}},
-      {priceFrom: 575000, bedrooms: [0, 1, 2], unitPrices: {0:325000,1:575000,2:615000}}),
-  }]);
+  const staff = staffStockDigestMessage({from, to}, [
+    {queuedAt: now - 25 * 60_000, staffName: 'Example development consultant', changes: [{
+      id: 'example-gardens', name: 'Example Gardens',
+      details: describeFields({priceFrom: 575000, bedrooms: [1, 2], unitPrices: {1:575000,2:600000}},
+        {priceFrom: 575000, bedrooms: [0, 1, 2], unitPrices: {0:325000,1:575000,2:615000}}),
+    }]},
+    {queuedAt: now - 12 * 60_000, staffName: 'Example stock manager', changes: [
+      {id: 'example-gardens', name: 'Example Gardens', details: ['Images updated']},
+      {id: 'example-riverside', name: 'Example Riverside', details: ['Added to the portfolio.']},
+    ]},
+  ], `${londonDate.format(now)} · ${londonTime.format(now)}`);
   return [...new Set([to, additionalEmail].filter(Boolean))].flatMap(recipient =>
     [website, staff].map(example => ({
       ...example, to: recipient, subject: `[TEST] ${example.subject}`,

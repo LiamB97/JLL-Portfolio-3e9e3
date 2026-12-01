@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomBytes} from 'node:crypto';
 import {portfolioRepository,ConflictError,refreshPortfolio,applyStockSnapshot} from './netlify-store.mjs';import {createNetlifyApi} from './netlify-api.mjs';import {samples} from './model.mjs';
 import {config as stockSchedule} from '../netlify/functions/refresh-stock.mjs';
-import {claimScheduledStockScan,isDailyStockScanTime,sendConfiguredStockExamples,sendStaffStockAlerts,sendStockUpdateDigest,stockUpdateEmailStatus} from './stock-updates.mjs';
+import {claimScheduledStockScan,isDailyStockScanTime,sendConfiguredStockExamples,sendStaffStockDigest,sendStockUpdateDigest,stockUpdateEmailStatus} from './stock-updates.mjs';
 import {resendMailer} from './resend.mjs';
 function memoryStore(){let entry=null,version=0;return{async getWithMetadata(){return entry?{data:structuredClone(entry),etag:String(version)}:null;},async setJSON(key,data,options){if(options.onlyIfNew&&entry||options.onlyIfMatch&&options.onlyIfMatch!==String(version))return{modified:false};entry=structuredClone(data);version++;return{modified:true,etag:String(version)};}};}
 test('Netlify storage preserves all concurrent edits using conditional writes',async()=>{const store=memoryStore();const repo=portfolioRepository(store);const initial=(await repo.read()).developments.length;await Promise.all([repo.update(s=>s.developments.push({...samples[0],id:'one'})),repo.update(s=>s.developments.push({...samples[0],id:'two'}))]);const next=await portfolioRepository(store).read();assert.equal(next.developments.length,initial+2);assert.ok(next.developments.some(d=>d.id==='one'));assert.ok(next.developments.some(d=>d.id==='two'));});
@@ -127,21 +127,66 @@ test('daily stock emails confirm unchanged stock and wait for a failed morning s
  assert.match(messages[3].text,/retry did not record a result/);
  assert.equal(messages.length,4);
 });
-test('the staff stock alert worker retries with the same delivery ID and removes accepted jobs',async()=>{
- const repo=portfolioRepository(memoryStore()),now=Date.now();
- await repo.update(state=>state.staffStockMail=[
-  {id:'queued',queuedAt:now,from:'portfolio@example.test',to:'alerts@example.test',subject:'Stock changed',text:'Example'},
-  {id:'expired',queuedAt:now-86400000},
- ]);
- const ids=[];
- const send=async email=>{
-  ids.push(email.id);
-  if(ids.length===1)throw Error('A temporary delivery problem');
- };
- assert.deepEqual(await sendStaffStockAlerts(repo,{send,now:()=>now}),{sent:0,expired:1,pending:1});
- assert.deepEqual(await sendStaffStockAlerts(repo,{send,now:()=>now+300_000}),{sent:1,expired:0,pending:0});
- assert.deepEqual(ids,['queued','queued']);
+const staffStockEdit = (id, at, staffName, detail) => ({
+ id, queuedAt:Date.parse(at), from:'portfolio@example.test', to:'alerts@example.test', staffName,
+ changes:[{id:'gardens',name:'Example Gardens',details:[detail]}],
+});
+
+test('staff edits produce one grouped digest at each London cutoff and carry earlier queued mail forward',async()=>{
+ const repo=portfolioRepository(memoryStore());
+ const day='2026-12-01';
+ const edit=(id,at,staff,detail)=>staffStockEdit(id,`${day}T${at}:00Z`,staff,detail);
+ await repo.update(state=>{state.staffStockMail=[
+  edit('pricing','08:48','Georgia','2-bed: £600,000 → £615,000'),
+  edit('photos','08:53','Emma','Images updated'),
+  {id:'earlier',queuedAt:Date.parse(day+'T08:41:00Z'),from:'portfolio@example.test',to:'alerts@example.test',
+   subject:'JLL portfolio stock changed · Riverside',text:'Liam updated Riverside.'},
+  edit('morning-cutoff','09:00','Louis','Description updated'),
+  edit('noon-cutoff','12:00','Lucy','Availability updated'),
+  edit('overnight','17:00','Libby','Videos updated'),
+ ];});
+ const messages=[];
+ const deliver=(at)=>sendStaffStockDigest(repo,{now:()=>Date.parse(at),send:async message=>{messages.push(message);}});
+ assert.equal((await deliver(day+'T08:59:00Z')).sent,0);
+ assert.equal((await deliver(day+'T09:04:00Z')).sent,1);
+ assert.equal((await deliver(day+'T09:09:00Z')).sent,0);
+ assert.match(messages[0].subject,/1 December 2026 · 09:00/);
+ assert.equal((messages[0].text.match(/^Example Gardens$/gm)??[]).length,1);
+ assert.match(messages[0].text,/Georgia[\s\S]*£615,000[\s\S]*Emma[\s\S]*Images updated/);
+ assert.match(messages[0].text,/Liam updated Riverside/);
+ assert.doesNotMatch(messages[0].text,/Louis|Lucy|Libby/);
+ assert.equal((await deliver(day+'T12:00:00Z')).sent,1);
+ assert.match(messages[1].text,/Louis/);
+ assert.equal((await deliver(day+'T17:00:00Z')).sent,1);
+ assert.match(messages[2].text,/Lucy/);
+ assert.equal((await deliver(day+'T22:00:00Z')).sent,0);
+ assert.equal((await deliver('2026-12-02T09:00:00Z')).sent,1);
+ assert.match(messages[3].text,/Libby/);
+ assert.equal((await deliver('2026-12-02T12:00:00Z')).sent,0);
  assert.deepEqual((await repo.read()).staffStockMail,[]);
+});
+
+test('the staff digest uses London summer time and retries the same message without capturing later edits',async()=>{
+ const repo=portfolioRepository(memoryStore());
+ const at=Date.parse('2026-03-29T08:00:00Z'); // 9 a.m. BST
+ await repo.update(state=>{state.staffStockMail=[staffStockEdit('early','2026-03-29T07:45:00Z','Emma','Images updated')];});
+ const requests=[];
+ const send=resendMailer('test-key','staff-stock-digest',async (_url, options)=>{
+  requests.push({id:options.headers['Idempotency-Key'],body:options.body});
+  return new Response(null,{status:requests.length===1?503:200});
+ });
+ const deliver=time=>sendStaffStockDigest(repo,{send,now:()=>time});
+ assert.equal((await deliver(at-300_000)).sent,0);
+ assert.deepEqual(await deliver(at),{sent:0,expired:0,pending:1});
+ await repo.update(state=>{state.staffStockMail.push(staffStockEdit('later','2026-03-29T08:01:00Z','Libby','Videos updated'));});
+ assert.deepEqual(await deliver(at+300_000),{sent:1,expired:0,pending:0});
+ assert.deepEqual(requests[0],requests[1]);
+ assert.match(JSON.parse(requests[0].body).subject,/09:00/);
+ assert.doesNotMatch(requests[0].body,/Libby/);
+ assert.equal((await deliver(at+600_000)).sent,0);
+ assert.equal((await repo.read()).staffStockMail[0].id,'later');
+ assert.equal((await deliver(at+10_800_000)).sent,1);
+ assert.match(requests[2].body,/Libby/);
 });
 test('operator-configured stock examples send once via the verified batch transport',async()=>{
  const repo=portfolioRepository(memoryStore()),requestedAt=Date.now();
