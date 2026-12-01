@@ -45,23 +45,22 @@ test('the UTC schedule scans once at 6 a.m. in London across both clock changes'
   assert.deepEqual(utcHours.filter(hour=>isDailyStockScanTime(new Date(`${date}T${hour}:00:00Z`))),[expected]);
  }
 });
-test('scheduled stock emails describe applied changes, retry with the same message and skip unchanged stock',async()=>{
+test('scheduled stock emails describe applied changes and retry with the same message',async()=>{
  const repo=portfolioRepository(memoryStore());
  const raw={id:'digest',city:'London',tenureType:['sale'],isNewDevelopment:true,title:'Digest home',
   developmentHeadline:'Digest home, Greenwich',postcode:'SE10',lat:51.48,lng:-.01,
   price:{minAmount:600000,currencyCode:'GBP'},rooms:{bedrooms:['1 Bed']},
   description:'London homes',images:['https://example.test/gallery.jpg'],pageUrl:'/sale-development/digest'};
- const opts={email:{from:'portfolio@example.test',to:'alerts@example.test'}};
- const scan=records=>refreshPortfolio(repo,records,undefined,'scheduled',opts);
+ const email={from:'portfolio@example.test',to:'alerts@example.test'};
+ const scan=records=>refreshPortfolio(repo,records,undefined,'scheduled');
  await repo.update(state=>state.developments=[]);
  await refreshPortfolio(repo,[raw]);
- await scan([raw]);
  const requests=[];
  const send=resendMailer('test-key','stock-update',async (url,options)=>{
   requests.push({url,id:options.headers['Idempotency-Key'],body:JSON.parse(options.body)});
   return new Response(null,{status:requests.length===1?503:200});
  });
- const deliver=()=>sendStockUpdateDigest(repo,{send});
+ const deliver=()=>sendStockUpdateDigest(repo,{...email,send});
  assert.equal(await deliver(),false);
  await scan([{...raw,price:{...raw.price,minAmount:625000},images:[]}]);
  await assert.rejects(deliver(),/503/);
@@ -73,6 +72,33 @@ test('scheduled stock emails describe applied changes, retry with the same messa
  assert.deepEqual(requests[1].body.to,['alerts@example.test']);
  assert.match(requests[1].body.text,/Digest home .* Development starting price updated from the JLL website/);
  assert.match(requests[1].body.text,/Existing photography or listings were kept/);
+});
+test('daily stock emails confirm unchanged stock and report one failure after repeated attempts',async()=>{
+ const repo=portfolioRepository(memoryStore());
+ const day=Date.parse('2026-12-01T06:00:00Z');
+ const messages=[];
+ const notify=time=>sendStockUpdateDigest(repo,{
+  from:'portfolio@example.test',to:'alerts@example.test',now:()=>time,
+  send:async message=>{messages.push(message);},
+ });
+ const unchanged={at:new Date(day).toISOString(),trigger:'scheduled',status:'completed',imported:72,changes:[]};
+ await repo.update(state=>{state.stockRefreshRuns=[unchanged];});
+ assert.equal(await notify(day+10*60_000),true);
+ assert.match(messages[0].text,/checked 72 listings\. No listing changes were applied/);
+ const tomorrow=day+86_400_000;
+ const failed={trigger:'scheduled',status:'failed',note:'JLL returned HTTP 403; existing stock was kept.',changes:[]};
+ await repo.update(state=>{
+  state.stockRefreshRuns.unshift(
+   {...failed,at:new Date(tomorrow+6000).toISOString()},
+   {...failed,at:new Date(tomorrow).toISOString()}
+  );
+ });
+ assert.equal(await notify(tomorrow+10*60_000),true);
+ assert.equal(await notify(tomorrow+15*60_000),false);
+ assert.match(messages[1].subject,/stock scan failed/);
+ assert.match(messages[1].text,/HTTP 403/);
+ assert.match(messages[1].text,/applied no changes/);
+ assert.equal(messages.length,2);
 });
 test('the staff stock alert worker retries with the same delivery ID and removes accepted jobs',async()=>{
  const repo=portfolioRepository(memoryStore()),now=Date.now();
@@ -113,13 +139,16 @@ test('a newer stock snapshot merges into live data once and keeps staff changes'
   state.collections=[collection];
   state.lastSync={syncedAt:'2026-10-26T10:00:00.000Z'};
  });
- const snapshot={developments:[{...existing,description:'Updated website description'},added],lastSync:{imported:2,skipped:[],syncedAt:'2026-11-16T10:00:00.000Z'}};
+ const pin={lat:51.52594,lng:-0.0102};
+ const snapshot={developments:[{...existing,...pin,description:'Updated website description'},added],lastSync:{imported:2,skipped:[],syncedAt:'2026-11-16T10:00:00.000Z'}};
  const report=await applyStockSnapshot(repo,snapshot);
  assert.equal(report.conflicts,1);
  const state=await repo.read();
  assert.deepEqual(state.collections,[collection]);
  assert.equal(state.developments[0].id,existing.id);
  assert.equal(state.developments[0].description,'Updated website description');
+ assert.deepEqual({lat:state.developments[0].lat,lng:state.developments[0].lng},pin);
+ assert.deepEqual(state.stockRefreshRuns[0].changes.find(change=>change.id===existing.id).updated,['lat','lng','description']);
  assert.equal(state.developments[0].priceFrom,650000);
  assert.deepEqual(state.developments[0].unitPrices,{1:700000});
  assert.equal(state.developments[1].priceFrom,0);

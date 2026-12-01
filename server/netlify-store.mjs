@@ -2,7 +2,6 @@ import {mergeSource,sameSourceValue,sourceFields} from './source-review.mjs';
 import {getStore} from '@netlify/blobs';
 import seed from './data/initial-portfolio.json' with {type:'json'};
 import {convertSource,sourceDevelopmentIds} from './sync.mjs';
-import {queueStockUpdateEmail} from './stock-updates.mjs';
 export class ConflictError extends Error {}
 export function portfolioRepository(store=getStore({name:'jll-london-portfolio',consistency:'strong'})) {
  async function read(){return (await store.getWithMetadata('portfolio',{type:'json',consistency:'strong'}))?.data??structuredClone(seed);}
@@ -45,7 +44,16 @@ export async function applyStockSnapshot(repository,snapshot=seed){
  const isNewer=state=>snapshot.lastSync.syncedAt>(state.lastSync?.syncedAt??'');
  if(!isNewer(await repository.read()))return null;
  const websiteDevelopmentIds=snapshot.developments.filter(d=>d.source==='JLL website').map(d=>d.id);
- return repository.update(state=>isNewer(state)?mergeStock(state,snapshot.developments,{...snapshot.lastSync,websiteDevelopmentIds}):null);
+ return repository.update(state=>{
+  if(!isNewer(state))return null;
+  const changes=[];
+  const result=mergeStock(state,snapshot.developments,{...snapshot.lastSync,websiteDevelopmentIds},changes);
+  recordScan(state,{
+   at:new Date().toISOString(),trigger:'manual',status:'completed',
+   imported:result.imported,skipped:result.skipped?.length??0,changes,
+  });
+  return result;
+ });
 }
 function prepareScan(records){
  const ready=[],skipped=[];
@@ -58,7 +66,7 @@ function recordScan(state,run){
  state.stockRefreshRuns=[run,...(state.stockRefreshRuns??[])].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,30);
 }
 
-export async function refreshPortfolio(repository,source,guard,trigger='manual',{email}={}){
+export async function refreshPortfolio(repository,source,guard,trigger='manual'){
  const startedAt=new Date().toISOString();
  let scan;
  try{scan=prepareScan(typeof source==='function'?await source():source);}
@@ -81,9 +89,7 @@ export async function refreshPortfolio(repository,source,guard,trigger='manual',
   }
   const report={imported:ready.length,skipped,websiteDevelopmentIds,syncedAt,note:'Website changes were applied to fields without manual edits. Conflicting manual values and missing listings were kept.'};
   const result=mergeStock(state,ready,report,changes);
-  const run={at:syncedAt,trigger,status:'completed',imported:ready.length,skipped:skipped.length,changes};
-  if(trigger==='scheduled')queueStockUpdateEmail(run,email);
-  recordScan(state,run);
+  recordScan(state,{at:syncedAt,trigger,status:'completed',imported:ready.length,skipped:skipped.length,changes});
   return {...result,status:'completed'};
  });
 }

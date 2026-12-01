@@ -119,10 +119,10 @@ export default function SourceReview({refreshKey,request,onChange,canResolve=tru
           }</summary>
           {run.status === 'completed' ? <>
             {run.imported !== undefined && <p>{run.imported} website listings checked{run.skipped ? ' · ' + run.skipped + ' skipped by listing checks' : ''}</p>}
-            {run.emailDelivery && <p>{deliveryLabels[run.emailDelivery]}</p>}
             {run.changes.length ? <ul>{run.changes.map(change => <ScanResult key={change.id} change={change}/>)}</ul> :
               <p>The scan found no updates or review items for these developments.</p>}
           </> : <p>{run.note ?? 'The portfolio kept its existing stock.'}</p>}
+          {run.emailDelivery && <p>{deliveryLabels[run.emailDelivery]}</p>}
         </details>)}
       </details>
     </>}

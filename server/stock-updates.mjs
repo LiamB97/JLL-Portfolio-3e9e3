@@ -6,6 +6,7 @@ import {sameSourceValue,sourceFields} from './source-review.mjs';
 const timeZone = 'Europe/London';
 const londonHour = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', hourCycle: 'h23', timeZone});
 const londonDate = new Intl.DateTimeFormat('en-GB', {dateStyle: 'long', timeZone});
+const londonDay = new Intl.DateTimeFormat('sv-SE', {year: 'numeric', month: '2-digit', day: '2-digit', timeZone});
 const retryWindow = 20 * 60 * 60 * 1000;
 const workspace = 'https://digitalportfolio.live.jll.com/?staff=developments#admin';
 const gbp = new Intl.NumberFormat('en-GB', {style: 'currency', currency: 'GBP', maximumFractionDigits: 0});
@@ -24,43 +25,67 @@ export function stockUpdateEmailSettings() {
   };
 }
 
-export function queueStockUpdateEmail(run, email) {
-  if (email?.from && email?.to && run.changes.some(change => change.kind === 'added' || change.updated?.length)) {
-    run.email = {id: randomUUID(), from: email.from, to: email.to};
-  }
+export function dailyStockScan(state, now) {
+  const day = londonDay.format(now);
+  const runs = (state.stockRefreshRuns ?? []).filter(run =>
+    run.trigger === 'scheduled' && run.status !== 'superseded' && londonDay.format(new Date(run.at)) === day);
+  return runs.find(run => run.email) ?? runs.find(run => run.status === 'completed') ?? runs[0];
 }
 
 export function stockUpdateEmailStatus(run, now = Date.now()) {
-  if (!run.email) return undefined;
+  if (!run?.email) return undefined;
   if (run.email.sentAt) return 'sent';
   return now - Date.parse(run.at) < retryWindow ? 'pending' : 'unconfirmed';
 }
 
 function stockUpdateMessage(run) {
+  const stamp = londonDate.format(new Date(run.at));
+  const delivery = {id: run.email.id, from: run.email.from, to: run.email.to};
+  if (run.status === 'failed') {
+    const reason = run.note?.replace(/; existing stock was kept\.?$/i, '.') ?? 'The website stock could not be read.';
+    return {
+      ...delivery,
+      subject: `JLL portfolio stock scan failed · ${stamp}`,
+      text: [
+        `The scheduled JLL website scan on ${stamp} could not complete.`,
+        reason,
+        'This scan applied no changes to the portfolio.',
+        `Open Website stock updates for the scan history. ${workspace}`,
+      ].join('\n\n'),
+    };
+  }
   const added = run.changes.filter(change => change.kind === 'added');
   const changed = run.changes.filter(change => change.updated?.length);
-  const reviewCount = run.changes.filter(change => change.review?.length).length;
+  const reviews = run.changes.filter(change => change.review?.length);
   const retainedCount = run.changes.filter(change => change.kind === 'missing' || change.keptPhotos).length;
-  const stamp = londonDate.format(new Date(run.at));
+  const result = added.length || changed.length ? `It added ${added.length} and updated ${changed.length} in the portfolio.` :
+    'No listing changes were applied.';
   return {
-    id: run.email.id, from: run.email.from, to: run.email.to,
-    subject: `JLL portfolio stock update · ${stamp}`,
+    ...delivery,
+    subject: `JLL portfolio stock scan · ${stamp}`,
     text: [
-      `The ${stamp} JLL website scan checked ${run.imported} listings. It added ${added.length} and updated ${changed.length} in the portfolio.`,
+      `The ${stamp} JLL website scan checked ${run.imported} listings. ${result}`,
       ...added.map(({name}) => `• ${name} — added from the JLL website.`),
       ...changed.map(({name, updated}) => `• ${name} — ${updated.map(sourceFieldName).join(', ')} updated from the JLL website.`),
-      reviewCount ? `Manual values were kept for ${reviewCount} developments with website differences to review.` : '',
+      ...reviews.map(({name, review}) => `• ${name} — kept manual values for ${review.map(sourceFieldName).join(', ')}. These differences are ready to review.`),
+      run.skipped ? `${run.skipped} listings could not be imported.` : '',
       retainedCount ? `Existing photography or listings were kept for ${retainedCount} developments where the corresponding website information was missing.` : '',
       `See Website stock updates for the full scan history and review choices: ${workspace}`,
     ].filter(Boolean).join('\n\n'),
   };
 }
 
-export async function sendStockUpdateDigest(repository, {send, now = Date.now}) {
+export async function sendStockUpdateDigest(repository, {from, to, send, state, now = Date.now}) {
   const time = now();
-  const {stockRefreshRuns = []} = await repository.read();
-  const run = stockRefreshRuns.find(row => stockUpdateEmailStatus(row, time) === 'pending');
-  if (!run) return false;
+  const candidate = dailyStockScan(state ?? await repository.read(), time);
+  if (!candidate || time - Date.parse(candidate.at) >= retryWindow) return false;
+  const run = candidate.email ? candidate : await repository.update(next => {
+    const current = dailyStockScan(next, time);
+    if (!current) return null;
+    current.email ??= {id: `daily-${londonDay.format(time)}`, from, to};
+    return current;
+  });
+  if (stockUpdateEmailStatus(run, time) !== 'pending') return false;
   // Reuse the ID and message within the provider's 24-hour idempotency window.
   await send(stockUpdateMessage(run));
   await repository.update(state => {
@@ -131,8 +156,8 @@ export function staffStockAlertRepository(repository, email, currentActor) {
   };
 }
 
-export async function sendStaffStockAlerts(repository, {send, now = Date.now}) {
-  const {staffStockMail = []} = await repository.read();
+export async function sendStaffStockAlerts(repository, {send, state, now = Date.now}) {
+  const {staffStockMail = []} = state ?? await repository.read();
   const cutoff = now() - retryWindow;
   const finished = new Set(staffStockMail.filter(email => email.queuedAt <= cutoff).map(email => email.id));
   const expired = finished.size;
