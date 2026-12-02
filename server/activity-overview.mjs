@@ -26,7 +26,7 @@ function addBuyerCounts(total,counts){
  total.whatsapp+=counts.whatsapp_click||0;
 }
 
-export async function activityOverview(state,visitorRepository,params,{now=Date.now()}={}){
+export async function activityOverview(state,visitorRepository,params,{now=Date.now(),includeDevelopmentEngagement=false}={}){
  const period=Number(params.get('days')||30);
  if(!activityPeriods.includes(period))throw new AccessError('Choose a 7, 30 or 90 day activity period.');
  const {from,to,previousFrom,previousTo}=reportRange(new URLSearchParams({
@@ -71,6 +71,8 @@ export async function activityOverview(state,visitorRepository,params,{now=Date.
 
  let generalVisits=0;
  const links=new Map();
+ const developmentEngagement=new Map();
+ let firstTrackedDevelopmentDay=null;
  await forEachBuyerActivityDay(visitorRepository,range,startedAt,now,(date,record)=>{
   for(const [id,counts] of Object.entries(record?.people||{})){
    const person=people.get(id);
@@ -78,6 +80,15 @@ export async function activityOverview(state,visitorRepository,params,{now=Date.
    else if(date>=from&&id==='unattributed')generalVisits+=counts.page_view||0;
   }
   if(date<from)return;
+  if(includeDevelopmentEngagement&&record?.developments){
+   firstTrackedDevelopmentDay??=date;
+   for(const [id,counts] of Object.entries(record.developments)){
+    if(!developments.has(id))continue;
+    const totals=developmentEngagement.get(id)??emptyActivityCounts();
+    addBuyerCounts(totals,counts);
+    developmentEngagement.set(id,totals);
+   }
+  }
   for(const entry of Object.values(record?.links||{})){
    if(!people.has(entry.ownerId))continue;
    const collection=entry.kind==='collection'?byCollection.get(entry.resourceId):undefined;
@@ -95,5 +106,6 @@ export async function activityOverview(state,visitorRepository,params,{now=Date.
   period,range,startedAt,comparisonAvailable,buckets,staff,collections,generalVisits,
   developments:[...includedDevelopments].map(id=>developments.get(id)),
   links:[...links.values()].sort((a,b)=>b.visits-a.visits||a.label.localeCompare(b.label)),
+  ...(includeDevelopmentEngagement&&{firstTrackedDevelopmentDay,developmentEngagement:[...developmentEngagement].map(([id,counts])=>({...developments.get(id),...counts}))}),
  };
 }

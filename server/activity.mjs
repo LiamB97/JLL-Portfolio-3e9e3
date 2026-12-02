@@ -5,6 +5,7 @@ import {isStaffRole} from '../shared/staff-roles.ts';
 import {isStaffOffice,matchesStaffOffice,staffOfficeGroupLabels} from '../shared/staff-offices.ts';
 export const STAFF_EVENTS=['login','logout','personal_link_created','personal_link_copy','personal_whatsapp_click','personal_email_click','collection_create','collection_update','collection_delete','collection_link_copy','collection_whatsapp_click','collection_email_click','stock_add','stock_edit','stock_remove','stock_sync','invite_create','invite_update','invite_revoke','user_update','password_reset_issued','password_reset_completed','profile_update','draft_save','draft_remove','pending_save','pending_extract','pending_publish','pending_archive'];
 export const BUYER_EVENTS=['page_view','development_view','favourite_add','favourite_remove','whatsapp_click','shortlist_copy'];
+const developmentEngagementEvents=new Set(['development_view','favourite_add','whatsapp_click']);
 const DAY=86400000;
 const isoDay=ms=>new Date(ms).toISOString().slice(0,10);
 export function initializeActivity(state,now=Date.now()){
@@ -37,30 +38,36 @@ export function touchStaff(state,actor,now=Date.now()){
 export function engagementService(repository,{now=Date.now}={}){
  return {async collect(state,body){
   if(body?.consent!=='accepted'||!Array.isArray(body.events)||body.events.length<1||body.events.length>20)throw new AccessError('Send 1–20 consented activity counts.');
-  const resolved=[],at=now();
+  const resolved=[],at=now(),developmentIds=new Set(state.developments.map(development=>development.id));
   for(const item of body.events){
    if(!item||!BUYER_EVENTS.includes(item.event))throw new AccessError('Unsupported activity count.');
    let owner=null,c=null;
    if(item.collection){c=(state.collections||[]).find(c=>c.slug===item.collection);owner=c&&(state.users||[]).find(u=>u.id===c.ownerId&&u.active);if(isYourFirstHomeSlug(item.collection)&&item.broker&&item.broker!=='your-first-home'){owner=(state.users||[]).find(u=>u.shareSlug===item.broker&&u.active&&u.whatsapp);if(!owner)continue;}if(!owner&&!isYourFirstHomeSlug(item.collection))continue;}
    else if(item.broker){owner=(state.users||[]).find(u=>u.shareSlug===item.broker&&u.active);if(!owner)continue;}
-   if(['development_view','favourite_add','favourite_remove'].includes(item.event)&&!state.developments.some(d=>d.id===item.development))continue;
+   const development=developmentIds.has(item.development)?item.development:null;
+   if(['development_view','favourite_add','favourite_remove'].includes(item.event)&&!development)continue;
    let link;
    if(owner&&item.event==='page_view'){
     if(isYourFirstHomeSlug(item.collection))link={kind:'campaign',resourceId:owner.id};
     else if(c?.id)link={kind:'collection',resourceId:c.id};
     else if(!item.collection)link={kind:'personal',resourceId:owner.id};
    }
-   resolved.push({ownerId:owner?.id||'unattributed',event:item.event,link});
+   resolved.push({ownerId:owner?.id||'unattributed',event:item.event,link,development});
   }
   if(resolved.length)await repository.updateDay(isoDay(at),day=>{
    day.people||={};
-   for(const {ownerId,event,link} of resolved){
+   for(const {ownerId,event,link,development} of resolved){
     const person=day.people[ownerId]||={};
     person[event]=(person[event]||0)+1;
     if(link){
      const links=day.links||={};
      const entry=links[link.kind+':'+link.resourceId]||={...link,ownerId,visits:0};
      entry.visits++;
+    }
+    if(development&&developmentEngagementEvents.has(event)){
+     const developments=day.developments||={};
+     const counts=developments[development]||={};
+     counts[event]=(counts[event]||0)+1;
     }
    }
   });

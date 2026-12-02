@@ -36,6 +36,8 @@ Staff edits to published stock are grouped into digests at **9 a.m., noon and 5 
 
 In Netlify's production Functions environment, set `STOCK_UPDATE_FROM` to an address on a [verified Resend sending domain](https://resend.com/docs/dashboard/domains/introduction), `STOCK_UPDATE_TO` to the alert recipient and `STOCK_UPDATE_RESEND_API_KEY` to a key with Sending access for that domain. Mark the API key as a secret and redeploy. Development review reminders are configured separately.
 
+The **broker activity digest** is due at **8:30 a.m. UK time**. Set `BROKER_ACTIVITY_TO` to the designated work inbox in the production Functions environment and deploy. The digest uses the existing verified Resend sender. It reports yesterday's activity and the last seven complete UTC dates for active brokers and broker admins, with a comparison when the previous week is covered. Current buyer collections supply the development picks ranking. Property-level views, favourite saves and WhatsApp clicks come from consented daily counts recorded since that tracking was added.
+
 ## Staff accounts and roles
 
 Open **Manage** in the header. Buyers never need an account. Staff use individual email/password accounts with these roles:

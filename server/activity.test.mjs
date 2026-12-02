@@ -1,5 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomBytes} from 'node:crypto';
 import {recordStaff,touchStaff,activityReport,engagementService,reportRange} from './activity.mjs';
+import {isBrokerActivityDigestTime,sendBrokerActivityDigest} from './broker-activity-digest.mjs';
+import {config as brokerDigestSchedule} from '../netlify/functions/broker-activity-digest.mjs';
 import {createNetlifyApi} from './netlify-api.mjs';import {samples} from './model.mjs';import {portfolioRepository} from './netlify-store.mjs';import {engagementRepository} from './engagement-store.mjs';
 function memory(){let state={developments:structuredClone(samples)};return {read:async()=>structuredClone(state),update:async change=>{const next=structuredClone(state),result=change(next);state=next;return result;}};}
 function daily(){const days=new Map();return {readDay:async date=>structuredClone(days.get(date)||{people:{}}),updateDay:async(date,change)=>{const next=structuredClone(days.get(date)||{people:{}});change(next);days.set(date,next);},days};}
@@ -31,10 +33,11 @@ test('buyer collection attribution always uses the owner; anonymous collector st
  const e=env(),owner=await e.owner(),broker=await e.broker(owner),created=await e.call('admin/collections',{title:'Three homes',developmentIds:[samples[0].id]},broker),day=new Date().toISOString().slice(0,10);
  assert.equal((await e.call('activity',{events:[{event:'page_view'}]})).status,422);
  assert.equal((await e.call('activity',{consent:'accepted',events:[{event:'page_view'}]},null,'POST','https://evil.test')).status,403);
- const body={consent:'accepted',events:[{event:'page_view',collection:created.data.slug,broker:owner.data.user.shareSlug,email:'private@example.test',phone:'+447900000002',ip:'127.0.0.1',text:'private',ownerId:owner.data.user.id},{event:'favourite_add',collection:created.data.slug,development:samples[0].id},{event:'development_view',broker:broker.data.user.shareSlug,development:samples[0].id},{event:'whatsapp_click',broker:broker.data.user.shareSlug},{event:'page_view'}]};
+ const body={consent:'accepted',events:[{event:'page_view',collection:created.data.slug,broker:owner.data.user.shareSlug,email:'private@example.test',phone:'+447900000002',ip:'127.0.0.1',text:'private',ownerId:owner.data.user.id},{event:'favourite_add',collection:created.data.slug,development:samples[0].id},{event:'development_view',broker:broker.data.user.shareSlug,development:samples[0].id},{event:'whatsapp_click',broker:broker.data.user.shareSlug,development:samples[0].id},{event:'page_view'}]};
  assert.equal((await e.call('activity',body)).status,200);const stored=await e.visitors.readDay(day);assert.deepEqual(stored,{
   people:{[broker.data.user.id]:{page_view:1,favourite_add:1,development_view:1,whatsapp_click:1},unattributed:{page_view:1}},
   links:{['collection:'+created.data.id]:{kind:'collection',resourceId:created.data.id,ownerId:broker.data.user.id,visits:1}},
+  developments:{[samples[0].id]:{favourite_add:1,development_view:1,whatsapp_click:1}},
  });
  assert.equal((await e.call('activity',{consent:'accepted',events:[{event:'login'}]})).status,422);assert.equal((await e.call('activity',{consent:'accepted',events:[{event:'favourite_add',broker:'nonexistent',development:samples[0].id},{event:'favourite_add',broker:broker.data.user.shareSlug,development:'nonexistent'}]})).status,200);assert.deepEqual(await e.visitors.readDay(day),stored);
  await e.call('admin/users/'+broker.data.user.id,{active:false},owner,'PATCH');await e.call('activity',{consent:'accepted',events:[{event:'page_view',collection:created.data.slug}]});assert.deepEqual(await e.visitors.readDay(day),stored);
@@ -115,6 +118,65 @@ test('report authorization is rechecked against the latest account and session',
 });
 
 test('engagement retention prunes only expired daily keys across all storage pages',async()=>{const removed=[];const store={async *list(){yield {blobs:[{key:'2025-01-01'},{key:'2025-09-23'},{key:'configuration'}]};yield {blobs:[{key:'2024-01-01'},{key:'2026-10-27'}]};},delete:async key=>{removed.push(key);}};await engagementRepository(store).prune('2025-09-23');assert.deepEqual(removed,['2025-01-01','2024-01-01']);});
+
+test('daily broker email ranks active roles, published development engagement and current saved picks',async()=>{
+ const repository=memory(),visitors=daily();
+ const through='2026-12-01',deliverAt=Date.parse('2026-12-02T08:30:00Z');
+ const active={active:true,createdAt:'2026-11-01T09:00:00Z'};
+ const broker={...active,id:'broker',name:'Example Broker',role:'broker',office:'singapore',email:'private-broker@example.test'};
+ const manager={...active,id:'manager',name:'Example Manager',role:'broker_admin'};
+ const dormant={...active,id:'dormant',name:'Quiet Broker',role:'broker'};
+ const admin={...active,id:'admin',name:'Portfolio Owner',role:'admin'};
+ const newBroker={...active,id:'recent',name:'Activated Today',createdAt:'2026-12-02T07:30:00Z',role:'broker'};
+ const disabled={...active,id:'disabled',name:'Disabled Broker',role:'broker',active:false};
+ const [first,second]=samples;
+ await repository.update(state=>{
+  state.users=[broker,manager,dormant,admin,newBroker,disabled];
+  for(const row of state.developments)row.sample=false;
+  recordStaff(state,dormant,'login',{now:Date.parse('2026-11-05T14:00:00Z')});
+  recordStaff(state,broker,'collection_create',{count:2,now:Date.parse(through+'T14:00:00Z')});
+  recordStaff(state,manager,'collection_create',{now:Date.parse(through+'T15:00:00Z')});
+  recordStaff(state,admin,'collection_create',{count:20,now:Date.parse(through+'T14:00:00Z')});
+  state.collections=[{id:'one',ownerId:broker.id,title:'Private buyer title',developmentIds:[first.id,first.id,second.id]},
+   {id:'two',ownerId:manager.id,developmentIds:[first.id]}, {id:'internal',ownerId:admin.id,developmentIds:[second.id]}];
+  state.brochures=[{fileKey:'private file',ownerId:broker.id,generatedAt:through+'T15:30:00Z'}];
+ });
+ await visitors.updateDay(through,day=>{
+  day.people={[broker.id]:{page_view:8},[manager.id]:{page_view:3},[admin.id]:{page_view:90}};
+  day.developments={[second.id]:{development_view:7,favourite_add:3,whatsapp_click:2},[first.id]:{development_view:1}};
+ });
+ const messages=[];
+ const options={from:'portfolio@example.test',to:'manager@example.test',now:()=>deliverAt,
+  send:async message=>{messages.push(structuredClone(message));if(messages.length===1)throw Error('Temporary send failure');}};
+ await assert.rejects(sendBrokerActivityDigest(repository,visitors,options),/Temporary send failure/);
+ await visitors.updateDay(through,day=>{day.people[manager.id].page_view=12;});
+ assert.equal(await sendBrokerActivityDigest(repository,visitors,options),true);
+ assert.equal(await sendBrokerActivityDigest(repository,visitors,options),false);
+ assert.deepEqual(messages[0],messages[1]);
+ assert.equal(messages[1].to,'manager@example.test');
+ assert.match(messages[1].subject,/1 December 2026/);
+ const text=messages[1].text;
+ assert.match(text,/2 of 3 brokers active · 3 collections created · 1 saved PDF generated · 11 broker link opens/);
+ assert.match(text,/collections created\n• Example Broker \(Singapore\) · 2\n• Example Manager · 1/);
+ assert.match(text,/Quiet Broker · 0 active days · last active 5 November 2026/);
+ assert.match(text,/Developments most included[^\n]*\n• Thameside Collection · 2\n• The Parkside Collection · 1/);
+ assert.match(text,/Most viewed developments\n• The Parkside Collection · 7/);
+ assert.match(text,/Most saved to favourites\n• The Parkside Collection · 3/);
+ assert.match(text,/Most WhatsApp clicks from development pages\n• The Parkside Collection · 2/);
+ assert.doesNotMatch(text,/Private buyer title|private file|private-broker|Activated Today|Disabled Broker|Portfolio Owner/);
+ assert.deepEqual((await repository.read()).brokerActivityDigest,{day:'2026-12-02',sentAt:'2026-12-02T08:30:00.000Z'});
+});
+
+test('the broker digest schedule opens at 8:30 a.m. across both London clock changes',async()=>{
+ assert.equal(brokerDigestSchedule.schedule,'0,30 7-11 * * *');
+ for(const [date,utc] of [['2026-03-28','08'],['2026-03-29','07'],['2026-10-24','07'],['2026-10-25','08']]){
+  assert.equal(isBrokerActivityDigestTime(Date.parse(date+'T'+utc+':29:59Z')),false);
+  assert.equal(isBrokerActivityDigestTime(Date.parse(date+'T'+utc+':30:00Z')),true);
+ }
+ const messages=[];
+ assert.equal(await sendBrokerActivityDigest(memory(),daily(),{send:async message=>{messages.push(message);},now:()=>Date.parse('2026-12-02T08:29:00Z')}),false);
+ assert.equal(messages.length,0);
+});
 
 test('consented buyer activity initializes coverage before an existing staff account next signs in',async()=>{const e=env(),owner=await e.owner();await e.repository.update(s=>{delete s.activity;});const before=Date.now();assert.equal((await e.call('activity',{consent:'accepted',events:[{event:'page_view',broker:owner.data.user.shareSlug}]})).status,200);const state=await e.repository.read();assert.ok(Date.parse(state.activity.startedAt)>=before);assert.deepEqual(state.activity.people,{});assert.equal(state.activity.timeline.length,0);const report=(await e.call('admin/activity',null,owner)).data;assert.equal(report.rows[0].buyer.page_view,1);assert.equal(report.rows[0].lastLoginAt,null);assert.equal(report.rows[0].counts.login,undefined);});
 
