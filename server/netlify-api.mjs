@@ -23,7 +23,8 @@ import {validateDevelopment} from './model.mjs';
 import {extractListing} from './import.mjs';
 import {fetchSource} from './sync.mjs';
 import {ConflictError,refreshPortfolio} from './netlify-store.mjs';
-import {staffStockAlertRepository,stockEmailExamples,stockUpdateEmailStatus,websiteStockScanMode} from './stock-updates.mjs';
+import {browserStockImportsToday,staffStockAlertRepository,stockEmailExamples,stockUpdateEmailStatus,websiteStockScanMode} from './stock-updates.mjs';
+import {authoriseStockBrowser,browserStockApiPath,browserStockRunSummary,stockBrowserCookie,stockBrowserExpiry,stockBrowserUser} from './browser-stock-access.mjs';
 const reviewedDevelopment=(raw,options)=>{try{return validateDevelopment(raw,options);}catch(e){throw new AccessError(e.message);}};
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const consultantRoutes = new Set(['/api/admin/development-reviews','/api/admin/source-review','/api/admin/guide','/api/admin/heartbeat']);
@@ -78,6 +79,31 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
    if(method==='GET'&&route==='/api/analytics-config')return json({...analyticsConfiguration(await repository.read()),teamTracking:true});
    if(method==='POST'&&route==='/api/activity'){checkOrigin(request);if(!request.headers.get('origin'))throw new AccessError('Use the portfolio to record activity.',403);if(Number(request.headers.get('content-length')||0)>8000)return json({error:'Activity payload is too large.'},413);const text=await request.text();if(Buffer.byteLength(text)>8000)return json({error:'Activity payload is too large.'},413);let body;try{body=JSON.parse(text);}catch{return json({error:'Invalid activity payload.'},400);}const state=await repository.read(),result=await engagement.collect(state,body);if(result.recorded&&!state.activity)await repository.update(s=>initializeActivity(s,Date.parse(result.recordedAt)));return json({ok:true});}
    if(method==='GET'&&route==='/api/health'){await repository.read();return json({ok:true});}
+   if(route===browserStockApiPath&&(method==='GET'||method==='POST')){
+    const enabled=websiteStockScanMode()==='browser';
+    if(method==='POST'){
+     if(!request.headers.get('origin'))throw new AccessError('Use the portfolio stock import page.',403);
+     checkOrigin(request);
+    }
+    const state=await repository.read();
+    const user=stockBrowserUser(state,request);
+    const today=user?browserStockImportsToday(state)[0]:null;
+    if(method==='GET')return json({enabled,authorised:Boolean(user),completed:browserStockRunSummary(today)});
+    if(!enabled)throw new AccessError('Daily browser stock imports are paused.',409);
+    if(!user)throw new AccessError('Authorise this browser in Website stock updates.',401);
+    if(today)return json({enabled,authorised:true,completed:browserStockRunSummary(today)});
+    if(!request.headers.get('content-type')?.startsWith('application/json'))throw new AccessError('Send valid JLL listing data.',415);
+    const listings=await readBrowserStockUpload(request);
+    await refreshPortfolio(repository,listings,next=>{
+     const acting=stockBrowserUser(next,request);
+     if(!acting)throw new AccessError('This browser authorisation has ended.',401);
+     if(browserStockImportsToday(next).length)throw new AccessError('A browser import has already completed today.',409);
+     recordStaff(next,acting,'stock_sync');
+    },'browser');
+    const current=await repository.read();
+    const authorised=Boolean(stockBrowserUser(current,request));
+    return json({enabled,authorised,completed:authorised?browserStockRunSummary(browserStockImportsToday(current)[0]):null});
+   }
    if(method==='GET'&&(route==='/api/developments'||route==='/api/buyer/portfolio')){
     const state=await repository.read(),context=buyer(state,request,target);
     const developments=buyerDevelopments(state,context).map(d=>context.collection?.campaign==='your-first-home'?campaignDevelopment(state,publicDevelopment(d)):publicDevelopment(d));
@@ -147,6 +173,21 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
    }
    if(!['GET','HEAD'].includes(method))access.csrf(request,actor);
    const stockRepository=staffStockAlertRepository(repository,stockEmail,state=>access.current(state,actor));
+   if(route==='/api/admin/stock-browser'&&(method==='POST'||method==='DELETE')){
+    if(actor.legacy)throw new AccessError('Sign in with your staff account.',401);
+    access.admin(actor);
+    if(method==='POST'&&websiteStockScanMode()!=='browser')throw new AccessError('Switch to browser stock imports before authorising a browser.',409);
+    const token=await repository.update(state=>{
+     const acting=access.current(state,actor);
+     access.admin(acting);
+     if(method==='POST')return authoriseStockBrowser(state,acting);
+     delete state.stockBrowserGrant;
+     return '';
+    });
+    const response=json({ok:true});
+    response.headers.set('Set-Cookie',stockBrowserCookie(token,request));
+    return response;
+   }
    if(method==='POST'&&route==='/api/admin/stock-email/examples'){
     if(actor.legacy)throw new AccessError('Sign in with a staff account.',401);
     access.admin(access.current(await repository.read(),actor));
@@ -313,7 +354,7 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
      return {at,trigger,status,changes,note,imported,skipped,emailDelivery};
     });
     return json({changes,runs,...(canManagePortfolioStock(acting.role)&&{scanMode:websiteStockScanMode()}),
-     ...(acting.role==='admin'&&{emailConfigured:Boolean(stockEmail?.sendExamples)})});
+     ...(acting.role==='admin'&&{emailConfigured:Boolean(stockEmail?.sendExamples),stockBrowserExpiresAt:stockBrowserExpiry(state)})});
    }
    if(!['POST','PUT','PATCH'].includes(method))return json({error:'API endpoint not found.'},404);
    if(Number(request.headers.get('content-length')||0)>2_000_000)return json({error:'Import exceeds the 2MB limit.'},413);

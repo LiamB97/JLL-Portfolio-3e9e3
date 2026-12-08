@@ -12,7 +12,13 @@ type Scan = {
   imported?: number; skipped?: number; note?: string; changes: ScanChange[];
   emailDelivery?: 'sent' | 'pending' | 'unconfirmed';
 };
-type Report = {changes: {id: string; name: string; fields: Difference[]}[]; runs: Scan[]; scanMode?: 'browser' | 'website'; emailConfigured?: boolean};
+type Report = {
+  changes: {id: string; name: string; fields: Difference[]}[];
+  runs: Scan[];
+  scanMode?: 'browser' | 'website';
+  emailConfigured?: boolean;
+  stockBrowserExpiresAt?: number | null;
+};
 const deliveryLabels = {
   sent: 'Update email submitted for delivery.',
   pending: 'Update email pending.',
@@ -72,6 +78,18 @@ export default function SourceReview({refreshKey,request,onChange,canResolve=tru
     } finally { setBusy(false); }
   }
 
+  async function changeBrowserAuthorisation(method: 'POST' | 'DELETE') {
+    setBusy(true);
+    setMessage('');
+    try {
+      await request('stock-browser', undefined, method);
+      setReport(await request('source-review', undefined, 'GET'));
+      setMessage(method === 'POST' ? 'Browser authorised for daily JLL stock imports.' : 'Daily browser authorisation revoked.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not update the browser authorisation.');
+    } finally {setBusy(false);}
+  }
+
   async function resolve(id: string, difference: Difference, choice: 'keep' | 'website') {
     setBusy(true);
     setMessage('');
@@ -116,6 +134,19 @@ export default function SourceReview({refreshKey,request,onChange,canResolve=tru
       </div>
     </form>}
     {message && <p role="status">{message}</p>}
+    {canImport && report && report.stockBrowserExpiresAt !== undefined && <details>
+      <summary>Daily browser stock import</summary>
+      {report.stockBrowserExpiresAt ? <>
+        <p>A browser is authorised until {scanDate.format(new Date(report.stockBrowserExpiresAt))} UK time.</p>
+        <div className="action-row">
+          <a href="/stock-import" target="_blank" rel="noopener">Open daily stock import</a>
+          <button type="button" disabled={busy} onClick={() => void changeBrowserAuthorisation('DELETE')}>Revoke browser authorisation</button>
+        </div>
+      </> : report.scanMode === 'browser' ? <>
+        <p>Give this browser 90 days of access to the JLL stock import. You can revoke it here.</p>
+        <button type="button" className="primary" disabled={busy} onClick={() => void changeBrowserAuthorisation('POST')}>Authorise this browser</button>
+      </> : <p>Switch to browser stock imports to authorise this browser.</p>}
+    </details>}
     {report?.emailConfigured !== undefined && <details>
       <summary>Send example stock emails</summary>
       {report.emailConfigured ? <form onSubmit={event => {event.preventDefault(); void sendExamples();}}>

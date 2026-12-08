@@ -175,6 +175,7 @@ export function accessService(repository,bootstrapSecret,{now=Date.now}={}){
    const user=target(state);
    user.passwordHash=hash;
    delete user._passwordReset;
+   if(state.stockBrowserGrant?.userId===user.id)delete state.stockBrowserGrant;
    state.sessions=state.sessions.filter(session=>session.userId!==user.id);
    state.invites=state.invites.filter(invite=>invite.email!==address);
    state.authFailures=state.authFailures.filter(failure=>failure.key!==digest(address));
@@ -231,6 +232,7 @@ export function accessService(repository,bootstrapSecret,{now=Date.now}={}){
    ownerGuard(state,user,nextRole,active);
    user.role=nextRole;
    user.active=active;
+   if(state.stockBrowserGrant?.userId===id&&(!active||nextRole!=='admin'))delete state.stockBrowserGrant;
    if(active)issueBrokerPassword(state,user);
    else delete user._buyerPasswordVersion;
    state.sessions=state.sessions.filter(session=>session.userId!==id);

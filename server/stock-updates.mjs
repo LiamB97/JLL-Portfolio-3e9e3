@@ -53,11 +53,15 @@ export async function claimScheduledStockScan(repository, now) {
 
 const isRetryScan = run => run.trigger === 'scheduled' && londonHour(new Date(run.at)) >= retryScanHour;
 
+export function browserStockImportsToday(state, now = Date.now()) {
+  const day = londonDay.format(now);
+  return (state.stockRefreshRuns ?? []).filter(run =>
+    run.trigger === 'browser' && run.status === 'completed' && londonDay.format(new Date(run.at)) === day);
+}
+
 function dailyStockScan(state, now, mode) {
   if (mode === 'browser') {
-    const day = londonDay.format(now);
-    const imports = (state.stockRefreshRuns ?? []).filter(run =>
-      run.trigger === 'browser' && run.status === 'completed' && londonDay.format(new Date(run.at)) === day);
+    const imports = browserStockImportsToday(state, now);
     return imports.find(run => run.email) ?? imports[0];
   }
   const runs = scheduledScansToday(state, now).filter(run => run.status !== 'superseded');

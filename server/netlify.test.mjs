@@ -4,6 +4,7 @@ import {config as stockSchedule} from '../netlify/functions/refresh-stock.mjs';
 import {claimScheduledStockScan,isDailyStockScanTime,sendConfiguredStockExamples,sendStaffStockDigest,sendStockUpdateDigest,stockUpdateEmailStatus} from './stock-updates.mjs';
 import {resendMailer} from './resend.mjs';
 import {JLL_NEW_HOMES_URL,readSavedJllSearch} from '../shared/jll-stock-search.ts';
+import {accessService} from './access.mjs';
 function memoryStore(){let entry=null,version=0;return{async getWithMetadata(){return entry?{data:structuredClone(entry),etag:String(version)}:null;},async setJSON(key,data,options){if(options.onlyIfNew&&entry||options.onlyIfMatch&&options.onlyIfMatch!==String(version))return{modified:false};entry=structuredClone(data);version++;return{modified:true,etag:String(version)};}};}
 test('Netlify storage preserves all concurrent edits using conditional writes',async()=>{const store=memoryStore();const repo=portfolioRepository(store);const initial=(await repo.read()).developments.length;await Promise.all([repo.update(s=>s.developments.push({...samples[0],id:'one'})),repo.update(s=>s.developments.push({...samples[0],id:'two'}))]);const next=await portfolioRepository(store).read();assert.equal(next.developments.length,initial+2);assert.ok(next.developments.some(d=>d.id==='one'));assert.ok(next.developments.some(d=>d.id==='two'));});
 test('repeated write conflicts fail without overwriting another administrator',async()=>{const repo=portfolioRepository({getWithMetadata:async()=>null,setJSON:async()=>({modified:false})});await assert.rejects(repo.update(s=>s.developments=[]),ConflictError);});
@@ -85,6 +86,64 @@ test('browser mode sends one summary for a successful browser import and ignores
  assert.equal(sent.length,1);
  assert.equal(sent[0].id,'browser-2026-12-08');
  assert.match(sent[0].text,/browser import.*checked 72 listings/);
+});
+test('a paired browser can import once per UK day without a staff session and loses access on expiry or revocation',async t=>{
+ const previousMode=process.env.JLL_STOCK_SCAN_MODE;
+ process.env.JLL_STOCK_SCAN_MODE='browser';
+ t.after(()=>{
+  if(previousMode===undefined)delete process.env.JLL_STOCK_SCAN_MODE;
+  else process.env.JLL_STOCK_SCAN_MODE=previousMode;
+ });
+ const repo=portfolioRepository(memoryStore()),setupSecret=randomBytes(24).toString('hex');
+ const access=accessService(repo,setupSecret);
+ const admin=await access.bootstrap({setupSecret,email:'admin@example.test',name:'Stock admin',password:'fixture-admin-password'});
+ await repo.update(state=>{state.developments=[];});
+ const api=createNetlifyApi({repository:repo,password:setupSecret,fetchListings:()=>{throw Error('Unexpected website fetch');}});
+ const origin='https://portfolio.example';
+ const staff={'Cookie':'jll_session='+admin.token,'X-CSRF-Token':admin.csrf};
+ const call=(path,method,headers={},body)=>api(new Request(origin+'/api/'+path,{
+  method,headers:{Origin:origin,...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},
+  ...(body===undefined?{}:{body:JSON.stringify(body)}),
+ }));
+ assert.equal((await call('admin/stock-browser','POST',{'Cookie':staff.Cookie})).status,403);
+ const enrolled=await call('admin/stock-browser','POST',staff);
+ assert.equal(enrolled.status,200);
+ const setCookie=enrolled.headers.get('set-cookie');
+ assert.match(setCookie,/Path=\/api\/stock-browser; HttpOnly; SameSite=Strict; Max-Age=7776000; Secure/);
+ assert.deepEqual(await enrolled.json(),{ok:true});
+ const device={Cookie:setCookie.split(';')[0]};
+ assert.equal((await call('admin/stock-browser','POST',staff)).status,409);
+ assert.equal((await call('access/me','GET',device)).status,401);
+ assert.equal((await call('admin/sync','POST',device)).status,401);
+ assert.equal((await call('stock-browser','POST',{...device,Origin:'https://example.test'},{})).status,403);
+ assert.equal((await call('stock-browser','POST',{...device,Origin:''},{})).status,403);
+ assert.deepEqual(await (await call('stock-browser','GET',device)).json(),{enabled:true,authorised:true,completed:null});
+
+ const raw={id:'paired-stock',city:'London',tenureType:['sale'],isNewDevelopment:true,title:'Paired browser home',
+  developmentHeadline:'Paired browser home, Greenwich',postcode:'SE10',lat:51.48,lng:-.01,
+  price:{minAmount:600000,currencyCode:'GBP'},rooms:{bedrooms:['1 Bed']},
+  description:'Published source facts',images:['https://example.test/gallery.jpg'],pageUrl:'/sale-development/home/london-paired-stock'};
+ const snapshot={fullUrl:JLL_NEW_HOMES_URL,propertiesTotalResults:1,allDevelopments:[raw]};
+ assert.equal((await call('stock-browser','POST',staff,snapshot)).status,401);
+ assert.equal((await call('stock-browser','POST',device,{...snapshot,propertiesTotalResults:2})).status,422);
+ const results=await Promise.all([call('stock-browser','POST',device,snapshot),call('stock-browser','POST',device,snapshot)]);
+ assert.ok(results.every(response=>[200,409].includes(response.status)));
+ const report=await (await call('stock-browser','GET',device)).json();
+ assert.equal(report.completed.imported,1);
+ assert.equal(report.completed.applied,1);
+ const state=await repo.read();
+ assert.equal(state.stockRefreshRuns.filter(run=>run.trigger==='browser').length,1);
+ assert.equal(state.developments.length,1);
+ assert.equal((await call('stock-browser','POST',device,snapshot)).status,200);
+ assert.equal((await repo.read()).stockRefreshRuns.length,1);
+
+ await repo.update(state=>{state.stockBrowserGrant.expiresAt=Date.now()-1;});
+ assert.equal((await call('stock-browser','POST',device,snapshot)).status,401);
+ const reauthorised=await call('admin/stock-browser','POST',staff);
+ assert.equal(reauthorised.status,200);
+ const newDevice={Cookie:reauthorised.headers.get('set-cookie').split(';')[0]};
+ assert.equal((await call('admin/stock-browser','DELETE',staff)).status,200);
+ assert.deepEqual(await (await call('stock-browser','GET',newDevice)).json(),{enabled:true,authorised:false,completed:null});
 });
 test('the UTC schedule covers 6 a.m. and 9 a.m. in London across both clock changes',()=>{
  const utcHours=stockSchedule.schedule.split(' ')[1].split(',').map(hour=>hour.padStart(2,'0'));

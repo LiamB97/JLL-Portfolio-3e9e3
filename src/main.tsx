@@ -20,6 +20,7 @@ import {ArrowUpRight,ArrowRight,BedDouble,MapPin,SlidersHorizontal,X,TrainFront,
 const PortfolioMap=lazy(()=>import('./Map'));
 const BuyerGuide=lazy(()=>import('./BuyerGuide'));
 const StaffPortal=lazy(()=>import('./StaffPortal'));
+const BrowserStockImport=lazy(()=>import('./BrowserStockImport'));
 import {areas,regions} from './explore';
 import Favourites from './Favourites';
 import {useFavourites} from './shortlist';
@@ -274,4 +275,7 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById('root')!).render(<React.StrictMode><PreferencesProvider themeOverride={embedRequested?'light':undefined}><App/></PreferencesProvider></React.StrictMode>);
+const browserStockPage=/^\/stock-import\/?$/.test(location.pathname);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><PreferencesProvider themeOverride={embedRequested?'light':undefined}>
+  {browserStockPage ? <Suspense fallback={<p role="status">Loading daily stock import…</p>}><BrowserStockImport/></Suspense> : <App/>}
+</PreferencesProvider></React.StrictMode>);
