@@ -16,13 +16,14 @@ import {accessService,AccessError,checkOrigin,sessionCookie,publicDevelopment,pu
 import {BuyerAccessError,brokerPortfolioPassword,buyerContext,buyerDevelopments,collectionPassword,eligibleForBrokerPassword,issueBrokerPassword,portfolioProtectionSettings,requireBuyerAccess,unlockBuyerLink,updateBuyerAccessSettings,updateCollectionPassword} from './buyer-access.mjs';
 import {canManagePortfolioStock,canViewTeamActivity} from '../shared/staff-roles.ts';
 import {isListingLanguage} from '../shared/buyer-language.ts';
+import {JLL_STOCK_FILE_LIMIT,validateJllBrowserSnapshot} from '../shared/jll-stock-search.ts';
 import {YourFirstHomeError,yourFirstHomeCollection,yourFirstHomeWorkspace,updateYourFirstHome,campaignDevelopment} from './your-first-home.mjs';
 import {randomBytes} from 'node:crypto';
 import {validateDevelopment} from './model.mjs';
 import {extractListing} from './import.mjs';
 import {fetchSource} from './sync.mjs';
 import {ConflictError,refreshPortfolio} from './netlify-store.mjs';
-import {staffStockAlertRepository,stockEmailExamples,stockUpdateEmailStatus} from './stock-updates.mjs';
+import {staffStockAlertRepository,stockEmailExamples,stockUpdateEmailStatus,websiteStockScanMode} from './stock-updates.mjs';
 const reviewedDevelopment=(raw,options)=>{try{return validateDevelopment(raw,options);}catch(e){throw new AccessError(e.message);}};
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const consultantRoutes = new Set(['/api/admin/development-reviews','/api/admin/source-review','/api/admin/guide','/api/admin/heartbeat']);
@@ -48,6 +49,14 @@ async function bulkDeleteIds(request) {
   throw new AccessError('Select the saved items you want to delete.');
  }
  return new Set(ids);
+}
+async function readBrowserStockUpload(request) {
+ const tooLarge='The saved JLL search exceeds 3 MB. Open the full JLL search and save it as HTML only.';
+ if(Number(request.headers.get('content-length')||0)>JLL_STOCK_FILE_LIMIT)throw new AccessError(tooLarge,413);
+ const text=await request.text();
+ if(Buffer.byteLength(text)>JLL_STOCK_FILE_LIMIT)throw new AccessError(tooLarge,413);
+ try{return validateJllBrowserSnapshot(JSON.parse(text)).allDevelopments;}
+ catch(error){throw new AccessError(error instanceof SyntaxError?'Choose a valid saved JLL search page.':error.message);}
 }
 export function createNetlifyApi({repository,password,fetchListings=fetchSource,extract=extractListing,network,connections,translations=defaultTranslations,visitorRepository,pendingOptions,brochureFiles,commute=defaultCommute,reviewEmailConfigured=false,stockEmail}){
  const access=accessService(repository,password);
@@ -274,13 +283,16 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
    if(method==='GET'&&route==='/api/admin/developments'){const state=await repository.read(),acting=access.current(state,actor);return json(state.developments.map(d=>({...((acting.role==='broker')?publicDevelopment(d):d),canEdit:access.canEdit(acting,d)})));}
    if(method==='DELETE'&&route.startsWith('/api/admin/collections/'))return json(await access.deleteCollection(actor,decodeURIComponent(route.slice('/api/admin/collections/'.length))));
    if(method==='GET'&&route==='/api/admin/sync')return json((await repository.read()).lastSync||{syncedAt:null});
-   if(method==='POST'&&route==='/api/admin/sync'){
+   if(method==='POST'&&(route==='/api/admin/sync'||route==='/api/admin/sync/browser')){
     access.stock(actor);
-    return json(await refreshPortfolio(stockRepository,fetchListings,state=>{
+    const fromBrowser=route==='/api/admin/sync/browser';
+    if(!fromBrowser&&websiteStockScanMode()==='browser')throw new AccessError('Import a saved JLL search page from Website stock updates.',409);
+    const listings=fromBrowser?await readBrowserStockUpload(request):fetchListings;
+    return json(await refreshPortfolio(fromBrowser?repository:stockRepository,listings,state=>{
      const acting=access.current(state,actor);
      access.stock(acting);
      recordStaff(state,acting,'stock_sync');
-    }));
+    },fromBrowser?'browser':'manual'));
    }
    if(method==='DELETE'&&route.startsWith('/api/admin/developments/')){
     const id=decodeURIComponent(route.slice('/api/admin/developments/'.length));
@@ -300,7 +312,8 @@ export function createNetlifyApi({repository,password,fetchListings=fetchSource,
      const emailDelivery=acting.role==='admin'?stockUpdateEmailStatus(run):undefined;
      return {at,trigger,status,changes,note,imported,skipped,emailDelivery};
     });
-    return json({changes,runs,...(acting.role==='admin'&&{emailConfigured:Boolean(stockEmail?.sendExamples)})});
+    return json({changes,runs,...(canManagePortfolioStock(acting.role)&&{scanMode:websiteStockScanMode()}),
+     ...(acting.role==='admin'&&{emailConfigured:Boolean(stockEmail?.sendExamples)})});
    }
    if(!['POST','PUT','PATCH'].includes(method))return json({error:'API endpoint not found.'},404);
    if(Number(request.headers.get('content-length')||0)>2_000_000)return json({error:'Import exceeds the 2MB limit.'},413);

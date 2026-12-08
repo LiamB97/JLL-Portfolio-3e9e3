@@ -28,9 +28,9 @@ To enable delivery, set `DEVELOPMENT_REVIEW_RESEND_API_KEY` as a secret and `DEV
 
 ## Daily website stock update
 
-The production Netlify function scans the JLL Residential website at **6 a.m. UK time** and retries at **9 a.m. UK time** if the first scan fails or does not complete. Both times follow GMT and BST. In **Developments → Website stock updates**, stock managers can see what the scan applied, what it retained and which manual values need review. Development consultants see the results for their assignments.
+In production **browser mode**, open **Developments → Website stock updates → Open JLL new homes search**. Save the full page as **Web Page, HTML Only** in the browser, then choose the file and select **Import website stock**. The workspace reads the saved file locally and submits only listing data. The import validates that the search is complete and updates website fields while protecting manual edits. The history shows changes and review items. Development consultants see results for their assignments.
 
-The scheduled scan emails one daily summary after the successful scan or the 9 a.m. retry. The email lists applied changes, fields awaiting review or the reason the scan could not complete.
+Use `JLL_STOCK_SCAN_MODE=browser` in the production Functions environment while JLL refuses scheduled requests. A completed browser import is eligible for the daily stock summary. In website mode, Netlify checks at **6 a.m. UK time** and retries at **9 a.m. UK time** if the first scan fails or does not complete, with one summary after the successful scan or retry. Restore scheduled reads once JLL confirms approved access for the stock feed.
 
 Staff edits to published stock are grouped into digests at **9 a.m., noon and 5 p.m. UK time**. Each digest groups the pending changes by development and includes the editor, time and changed fields. The mail worker checks every five minutes. Slots with no changes send no email, and edits after the 5 p.m. cutoff roll into the next morning. Admins can send examples for both formats from **Website stock updates**.
 

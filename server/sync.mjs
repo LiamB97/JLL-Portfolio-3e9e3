@@ -1,7 +1,8 @@
 import {mergeSource} from './source-review.mjs';
 import * as cheerio from 'cheerio';
 import {validateDevelopment} from './model.mjs';
-export const SEARCH_URL='https://residential.jll.co.uk/search?tenureType=sale&flags=new-home&sortBy=newestListed&currencyType=GBP';
+import {JLL_NEW_HOMES_URL as SEARCH_URL} from '../shared/jll-stock-search.ts';
+export {SEARCH_URL};
 export function sourceRecords(html){const $=cheerio.load(html);const text=$('#__NEXT_DATA__').text();if(!text)throw Error('JLL changed its page format; existing stock was kept.');const p=JSON.parse(text).props?.pageProps;if(!Array.isArray(p?.allDevelopments)||!p.allDevelopments.length||p.allDevelopments.length!==p.propertiesTotalResults)throw Error('JLL returned an incomplete development collection; existing stock was kept.');return p.allDevelopments;}
 function plain(value){return cheerio.load(String(value||'').replace(/<br\s*\/?>/gi,'\n')).text().trim();}
 function isLondonNewHome(record){

@@ -1,6 +1,6 @@
 import {engagementRepository} from '../../server/engagement-store.mjs';
 import {portfolioRepository,refreshPortfolio} from '../../server/netlify-store.mjs';
-import {claimScheduledStockScan} from '../../server/stock-updates.mjs';
+import {claimScheduledStockScan,websiteStockScanMode} from '../../server/stock-updates.mjs';
 import {fetchSource} from '../../server/sync.mjs';
 
 export default async function handler(_request, context) {
@@ -10,13 +10,15 @@ export default async function handler(_request, context) {
   if (!await claimScheduledStockScan(repository, now)) return new Response(null, {status: 204});
 
   let failed = false;
-  try {
-    const result = await refreshPortfolio(repository, () => fetchSource({timeoutMs: 18_000}), undefined, 'scheduled');
-    console.log(`JLL stock scan ${result.status}; ${result.imported} listings checked.`);
-  } catch (error) {
-    failed = true;
-    console.error('Scheduled JLL refresh failed; stock preserved:', error.message);
-    if (error.sourceRequestId) console.error('JLL website request reference:', error.sourceRequestId);
+  if (websiteStockScanMode() === 'website') {
+    try {
+      const result = await refreshPortfolio(repository, () => fetchSource({timeoutMs: 18_000}), undefined, 'scheduled');
+      console.log(`JLL stock scan ${result.status}; ${result.imported} listings checked.`);
+    } catch (error) {
+      failed = true;
+      console.error('Scheduled JLL refresh failed; stock preserved:', error.message);
+      if (error.sourceRequestId) console.error('JLL website request reference:', error.sourceRequestId);
+    }
   }
 
   try {

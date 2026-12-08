@@ -3,6 +3,7 @@ import {portfolioRepository,ConflictError,refreshPortfolio,applyStockSnapshot} f
 import {config as stockSchedule} from '../netlify/functions/refresh-stock.mjs';
 import {claimScheduledStockScan,isDailyStockScanTime,sendConfiguredStockExamples,sendStaffStockDigest,sendStockUpdateDigest,stockUpdateEmailStatus} from './stock-updates.mjs';
 import {resendMailer} from './resend.mjs';
+import {JLL_NEW_HOMES_URL,readSavedJllSearch} from '../shared/jll-stock-search.ts';
 function memoryStore(){let entry=null,version=0;return{async getWithMetadata(){return entry?{data:structuredClone(entry),etag:String(version)}:null;},async setJSON(key,data,options){if(options.onlyIfNew&&entry||options.onlyIfMatch&&options.onlyIfMatch!==String(version))return{modified:false};entry=structuredClone(data);version++;return{modified:true,etag:String(version)};}};}
 test('Netlify storage preserves all concurrent edits using conditional writes',async()=>{const store=memoryStore();const repo=portfolioRepository(store);const initial=(await repo.read()).developments.length;await Promise.all([repo.update(s=>s.developments.push({...samples[0],id:'one'})),repo.update(s=>s.developments.push({...samples[0],id:'two'}))]);const next=await portfolioRepository(store).read();assert.equal(next.developments.length,initial+2);assert.ok(next.developments.some(d=>d.id==='one'));assert.ok(next.developments.some(d=>d.id==='two'));});
 test('repeated write conflicts fail without overwriting another administrator',async()=>{const repo=portfolioRepository({getWithMetadata:async()=>null,setJSON:async()=>({modified:false})});await assert.rejects(repo.update(s=>s.developments=[]),ConflictError);});
@@ -32,6 +33,58 @@ test('daily scans record missing photography and failures without removing live 
  assert.equal(afterFailure.stockRefreshRuns[0].trigger,'scheduled');
  assert.deepEqual(afterFailure.developments,beforeFailure.developments);
  assert.deepEqual(afterFailure.lastSync,beforeFailure.lastSync);
+});
+test('saved browser stock checks completeness and uses the ordinary merge without calling JLL',async()=>{
+ const repo=portfolioRepository(memoryStore()),password=randomBytes(24).toString('hex');
+ const raw={id:'browser-stock',city:'London',tenureType:['sale'],isNewDevelopment:true,title:'Browser home',
+  developmentHeadline:'Browser home, Greenwich',postcode:'SE10',lat:51.48,lng:-.01,
+  price:{minAmount:600000,currencyCode:'GBP'},rooms:{bedrooms:['1 Bed']},
+  description:'Updated copy',images:['https://example.test/gallery.jpg'],pageUrl:'/sale-development/home/london-browser-stock',
+  unrelated:'discard this field'};
+ const savedPage=pageProps=>'<script id="__NEXT_DATA__" type="application/json">'+JSON.stringify({props:{pageProps}})+'</script>';
+ const page={fullUrl:JLL_NEW_HOMES_URL,propertiesTotalResults:1,allDevelopments:[raw]};
+ assert.throws(()=>readSavedJllSearch(savedPage({...page,propertiesTotalResults:2})),/complete JLL search/);
+ assert.throws(()=>readSavedJllSearch(savedPage({...page,fullUrl:JLL_NEW_HOMES_URL+'&page=2'})),/unfiltered JLL/);
+ assert.throws(()=>readSavedJllSearch(savedPage({...page,propertiesTotalResults:2,allDevelopments:[raw,raw]})),/duplicated/);
+ const snapshot=readSavedJllSearch(savedPage(page));
+ assert.equal(snapshot.allDevelopments[0].unrelated,undefined);
+ await repo.update(state=>{state.developments=[];});
+ await refreshPortfolio(repo,[{...raw,description:'Previous copy'}]);
+ await repo.update(state=>{
+  const item=state.developments[0];item.priceFrom=620000;item.unitPrices={1:620000};item._manualFields=['priceFrom'];
+ });
+ let fetched=false;
+ const api=createNetlifyApi({repository:repo,password,fetchListings:()=>{fetched=true;throw Error('Unexpected cloud request');}});
+ const call=(body,authorised)=>api(new Request('https://portfolio.example/api/admin/sync/browser',{method:'POST',
+  headers:{'Content-Type':'application/json',...(authorised?{Authorization:'Bearer '+password}:{})},body:JSON.stringify(body)}));
+ assert.equal((await call(snapshot,false)).status,401);
+ assert.equal((await call({...snapshot,propertiesTotalResults:2},true)).status,422);
+ const result=await call(snapshot,true);
+ assert.equal(result.status,200);
+ assert.equal((await result.json()).imported,1);
+ assert.equal(fetched,false);
+ const state=await repo.read(),item=state.developments[0];
+ assert.equal(item.priceFrom,620000);
+ assert.deepEqual(item.unitPrices,{1:620000});
+ assert.equal(item.description,'Updated copy');
+ assert.equal(item._refreshConflicts.priceFrom.website,600000);
+ assert.equal(state.stockRefreshRuns[0].trigger,'browser');
+});
+test('browser mode sends one summary for a successful browser import and ignores cloud failures',async()=>{
+ const repo=portfolioRepository(memoryStore()),now=()=>Date.parse('2026-12-08T10:10:00Z');
+ const scheduled={at:'2026-12-08T09:01:00Z',trigger:'scheduled',status:'failed',changes:[],note:'JLL returned HTTP 403'};
+ const completed={at:'2026-12-08T10:02:00Z',trigger:'browser',status:'completed',imported:72,changes:[]};
+ await repo.update(state=>{state.stockRefreshRuns=[scheduled];});
+ const sent=[],deliver=()=>sendStockUpdateDigest(repo,{from:'portfolio@example.test',to:'alerts@example.test',
+  mode:'browser',now,send:async email=>{sent.push(email);}});
+ assert.equal(await deliver(),false);
+ await repo.update(state=>{state.stockRefreshRuns.unshift(completed);});
+ assert.equal(await deliver(),true);
+ await repo.update(state=>{state.stockRefreshRuns.unshift({...completed,at:'2026-12-08T10:09:00Z'});});
+ assert.equal(await deliver(),false);
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].id,'browser-2026-12-08');
+ assert.match(sent[0].text,/browser import.*checked 72 listings/);
 });
 test('the UTC schedule covers 6 a.m. and 9 a.m. in London across both clock changes',()=>{
  const utcHours=stockSchedule.schedule.split(' ')[1].split(',').map(hour=>hour.padStart(2,'0'));

@@ -99,7 +99,8 @@ export function staffGuide(role) {
      'Choose a suitable cover, check media permissions and watermarks, Save draft or Preview as buyer. Review update to existing preserves the ID, buyer links and collection references. Confirm the review checkbox before publishing.'
     ]},
     {id:'refresh',title:'Review website updates',steps:[
-     'Refresh JLL website stock checks website-managed developments. The automatic scan runs daily at 6 a.m. UK time. Website scan history explains what changed, what was kept and which values need review.',
+     'In Developments → Website stock updates, open the JLL new homes search and save it as Web Page, HTML Only. Choose the file and select Import website stock. In website scan mode, you can also choose Scan website now.',
+     'Website scan history explains what changed, what was kept and which values need review.',
      'Website changes needing review compares saved and website values. Check each change before keeping the manual value or accepting the incoming value. Bedroom prices are not replaced with a development-wide price.',
      'Missing website listings remain for review; deleted website records may return. Check with the responsible colleague before withdrawing shared stock.'
     ]}
