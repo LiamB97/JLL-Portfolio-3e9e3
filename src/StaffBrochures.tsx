@@ -72,6 +72,8 @@ export default function StaffBrochures({items, user, request, startCollection, a
   const [version, setVersion] = useState<number | undefined>();
   const [result, setResult] = useState<{url: string; file: File; missing: string[]; warnings: string[]; assetWarnings: string[]; count: number} | null>(null);
   const appliedCollection = useRef<BrochureCollection | null>(null);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+  const [showCollectionEditor, setShowCollectionEditor] = useState(false);
 
   async function refresh() {
     setSaved(await request('brochures', undefined, 'GET'));
@@ -91,6 +93,16 @@ export default function StaffBrochures({items, user, request, startCollection, a
     appliedCollection.current = startCollection;
     newBrochure(startCollection);
   }, [startCollection, busy, items]);
+  useEffect(() => {
+    if (!active || !showCollectionEditor) return;
+    const frame = requestAnimationFrame(() => {
+      const heading = editorHeading.current;
+      heading?.focus({preventScroll: true});
+      heading?.scrollIntoView({block: 'start', behavior: 'instant'});
+      setShowCollectionEditor(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, showCollectionEditor]);
 
   const chosen = selected.flatMap(id => {
     const development = items.find(d => d.id === id);
@@ -279,6 +291,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
     setNotes({});
     setQuery('');
     edit();
+    if (source) setShowCollectionEditor(true);
     if (ids.length > BROCHURE_MAX_DEVELOPMENTS) {
       setMessage('The first ' + BROCHURE_MAX_DEVELOPMENTS + ' developments were added. You can change the selection below.');
     }
@@ -337,7 +350,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
     </section>
     <div className="brochure-grid">
       <section className="admin-panel">
-        <h2>1. Choose your developments</h2>
+        <h2 ref={editorHeading} tabIndex={-1} className="brochure-editor-heading">1. Choose your developments</h2>
         {linkedCollection && <p className="brochure-linked-collection"><FileText size={16}/> From {linkedCollection.title}</p>}
         <fieldset disabled={busy}>
           <label className="brochure-search">
