@@ -23,12 +23,19 @@ const regionLabel = (region: ReviewRegion | null) => region ?? 'No region';
 const bedroomOptions = Array.from({length: 11}, (_, beds) => beds);
 const bedroomName = (beds: number) => beds === 0 ? 'Studio' : beds === 1 ? '1 bedroom' : beds + ' bedrooms';
 
+function hasPriceChanges({review, values, addBedrooms, removeBedrooms}: PriceEditor) {
+  const {bedrooms, unitPrices} = review.development;
+  return addBedrooms.length > 0 || removeBedrooms.length > 0 ||
+    bedrooms.some(beds => (values[beds] ?? '') !== String(unitPrices[beds] ?? ''));
+}
+
 export default function StaffDevelopmentReviews({request, user, onStockChange}: {request: StaffRequest; user: StaffUser; onStockChange: () => Promise<void>}) {
   const [data, setData] = useState<ReviewWorkspace | null>(null);
   const [developmentId, setDevelopmentId] = useState('');
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [region, setRegion] = useState<ReviewRegion | null>(null);
   const [priceEditor, setPriceEditor] = useState<PriceEditor | null>(null);
+  const [priceDrafts, setPriceDrafts] = useState(() => new Map<string, PriceEditor>());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -79,6 +86,24 @@ export default function StaffDevelopmentReviews({request, user, onStockChange}: 
   ].sort((a, b) => a.name.localeCompare(b.name));
   const developments = [...(data?.developments ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const reviews = [...(data?.reviews ?? [])].sort((a, b) => a.nextReminderAt - b.nextReminderAt || a.development.name.localeCompare(b.development.name));
+
+  function openPrices(review: Review) {
+    const {id, unitPrices} = review.development;
+    const draft = priceDrafts.get(id);
+    const previous = priceEditor && hasPriceChanges(priceEditor) ? priceEditor : null;
+    setPriceDrafts(current => {
+      const next = new Map(current);
+      if (previous) next.set(previous.review.development.id, previous);
+      next.delete(id);
+      return next;
+    });
+    setPriceEditor(draft ?? {
+      review,
+      values: Object.fromEntries(Object.entries(unitPrices).map(([beds, price]) => [beds, String(price)])),
+      removeBedrooms: [],
+      addBedrooms: [],
+    });
+  }
 
   async function savePrices(editor: PriceEditor) {
     const {review, values, removeBedrooms, addBedrooms} = editor;
@@ -170,7 +195,9 @@ export default function StaffDevelopmentReviews({request, user, onStockChange}: 
             const canEditPrices = ownReview || data.canAssign;
             const priced = review.development.bedrooms.filter(beds => review.development.unitPrices[beds]).length;
             const editingPrices = priceEditor?.review.development.id === id ? priceEditor : null;
-            const available = [...new Set([...review.development.bedrooms, ...(editingPrices?.addBedrooms ?? [])])].sort((a, b) => a - b);
+            const hasPriceDraft = priceDrafts.has(id);
+            const bedrooms = editingPrices?.review.development.bedrooms ?? review.development.bedrooms;
+            const available = [...new Set([...bedrooms, ...(editingPrices?.addBedrooms ?? [])])].sort((a, b) => a - b);
             const availableToAdd = bedroomOptions.filter(beds => !available.includes(beds));
             const removingAll = Boolean(editingPrices?.removeBedrooms.length && editingPrices.removeBedrooms.length === available.length);
             return <article className="development-review-row" key={id}>
@@ -183,13 +210,14 @@ export default function StaffDevelopmentReviews({request, user, onStockChange}: 
                   {data.canAssign && row.lastFailureAt && <> · Previous email delivery unconfirmed</>}
                 </p>)}
                 {(ownReview || data.canViewAll) && <p>{priced} of {review.development.bedrooms.length} bedroom prices entered</p>}
+                {hasPriceDraft && <p>Unsaved bedroom changes</p>}
               </div>
               <div className="action-row">
                 <a className="back-link" href={'/?development=' + encodeURIComponent(id)} target="_blank" rel="noopener noreferrer">View development <ExternalLink size={14}/></a>
-                {canEditPrices && !editingPrices && <button type="button" disabled={busy} onClick={() => setPriceEditor({
-                  review, values: Object.fromEntries(Object.entries(review.development.unitPrices).map(([beds, price]) => [beds, String(price)])), removeBedrooms: [], addBedrooms: [],
-                })}><Pencil size={14}/> Bedroom prices</button>}
-                {ownReview && <button type="button" className="primary" disabled={busy || Boolean(editingPrices)} onClick={() => void saveReview('confirm', {developmentId: id, version: review.version}, 'Details confirmed. The next review is due in 14 days.')}>Confirm details</button>}
+                {canEditPrices && !editingPrices && <button type="button" disabled={busy} onClick={() => openPrices(review)}>
+                  <Pencil size={14}/> {hasPriceDraft ? 'Resume bedroom changes' : 'Bedroom prices'}
+                </button>}
+                {ownReview && <button type="button" className="primary" disabled={busy || Boolean(editingPrices) || hasPriceDraft} onClick={() => void saveReview('confirm', {developmentId: id, version: review.version}, 'Details confirmed. The next review is due in 14 days.')}>Confirm details</button>}
                 {data.canAssign && <button type="button" disabled={busy} onClick={() => {
                   selectDevelopment(id);
                   developmentSelect.current?.focus();
