@@ -86,7 +86,8 @@ function App() {
   const [howItWorks,setHowItWorks]=useState(()=>location.hash==='#how-it-works');
   const embedded=embedRequested&&!admin&&!howItWorks;
   const favourites=useFavourites();
-  const [showFavourites,setShowFavourites]=useState(false),[favouritesOnly,setFavouritesOnly]=useState(false);
+  const [shortlist, setShortlist] = useState<{focusId?: string} | null>(null);
+  const [favouritesOnly,setFavouritesOnly]=useState(false);
   const [buyerLock,setBuyerLock]=useState<BuyerLock|null>(null);
   const [collectionOnly,setCollectionOnly]=useState(false);
   const [broker,setBroker]=useState<BrokerCard|null>(null);
@@ -111,7 +112,7 @@ function App() {
       if(version!==loadVersion.current)return false;
       setBuyerLock(passwordRequired==='collection'?'collection':'portfolio');
       setCollectionLanguage(undefined);
-      setCollection(null);setBroker(null);setCollectionOnly(false);setItems([]);setSelected(null);setShowFavourites(false);setCommute(null);
+      setCollection(null);setBroker(null);setCollectionOnly(false);setItems([]);setSelected(null);setShortlist(null);setCommute(null);
       initialLink.current=false;
       return false;
     }
@@ -173,7 +174,7 @@ function App() {
   const reset = () => {changeCommute(null);setCommuteResetKey(n=>n+1); setQuery(''); setBeds('');setBudget(''); setFeaturedOnly(false);setFavouritesOnly(false);setRegion('');setArea(''); };
 
   const toggleFavourite=(id:string)=>{setShowFavouriteHighlights(true);favourites.toggle(id);};
-  const resetMap=()=>{reset();setHighlightsEnabled(false);setShowFavouriteHighlights(false);setDimOthers(false);setCollectionFrameKey(0);setSelected(null);setShowFavourites(false);setFilters(false);setView('map');setSort(yourFirstHome?'price':'price-desc');setMapResetKey(n=>n+1);};
+  const resetMap=()=>{reset();setHighlightsEnabled(false);setShowFavouriteHighlights(false);setDimOthers(false);setCollectionFrameKey(0);setSelected(null);setShortlist(null);setFilters(false);setView('map');setSort(yourFirstHome?'price':'price-desc');setMapResetKey(n=>n+1);};
   const changeView=(next:View)=>{setView(next);track('view_change',{view_mode:next});};
   const mobileCollection=!admin&&!howItWorks&&!embedded&&!yourFirstHome&&narrow?collection:null;
   const collectionActions={
@@ -185,7 +186,7 @@ function App() {
     onContact:()=>track('whatsapp_click',{surface:'broker_banner'}),
   };
   return <div className={`portfolio-app ${admin ? 'admin-active' : 'explorer-active'}${yourFirstHome&&!admin?' your-first-home':''}${embedded?' portfolio-embed':''}${mobileCollection?' mobile-collection':''}`}>
-    {!embedded&&<PortfolioHeader onResetMap={resetMap} broker={broker} collection={collection} onContact={collectionActions.onContact} exploring={!admin&&!howItWorks&&!buyerLock&&!loading} staff={admin} view={view} setView={changeView} saved={visibleFavourites.length} openFavourites={()=>{setSelected(null);setShowFavourites(true);track('shortlist_open',{saved_count:visibleFavourites.length});}} onNavigate={()=>{setSelected(null);setShowFavourites(false);setFilters(false);}}/>}
+    {!embedded&&<PortfolioHeader onResetMap={resetMap} broker={broker} collection={collection} onContact={collectionActions.onContact} exploring={!admin&&!howItWorks&&!buyerLock&&!loading} staff={admin} view={view} setView={changeView} saved={visibleFavourites.length} openFavourites={()=>{setSelected(null);setShortlist({});track('shortlist_open',{saved_count:visibleFavourites.length});}} onNavigate={()=>{setSelected(null);setShortlist(null);setFilters(false);}}/>}
     {admin ? <Suspense fallback={<p className="staff-portal">{t("Loading staff workspace…")}</p>}><div dir="ltr" lang="en"><StaffPortal/></div></Suspense> : loading?<main className="buyer-loading" role="status">{t('Loading London homes…')}</main> : buyerLock?<BuyerPasswordGate key={buyerLock} scope={buyerLock} unlock={unlock}/> : howItWorks?<Suspense fallback={<p className="staff-portal">{t('Loading guide…')}</p>}><BuyerGuide/></Suspense> : <main className={`discovery-page view-${view}`} aria-label={t("London development explorer")}>
       {mobileCollection&&<MobileCollectionBar collection={mobileCollection} view={view} setView={changeView}
         onBrowsePicks={()=>{reset();setSelected(null);setHighlightsEnabled(true);setFeaturedOnly(!collectionOnly);changeView('list');}} {...collectionActions}/>}
@@ -268,8 +269,12 @@ function App() {
     {/* The lean embed has no analytics collection or second consent prompt. */}
     {!embedded&&<AnalyticsConsent/>}
     {showFirstHomeInformation&&yourFirstHome&&!admin&&!buyerLock&&<YourFirstHomeInformation items={items} broker={broker} close={()=>setShowFirstHomeInformation(false)}/>}
-    {showFavourites&&!admin&&!howItWorks&&!buyerLock&&<Favourites items={items} ids={visibleFavourites} toggle={toggleFavourite} persistent={favourites.persistent} broker={broker} collection={collection?.slug} close={()=>setShowFavourites(false)} open={id=>{setShowFavourites(false);setSelected(id);}}/>}
-    {active && !admin && !howItWorks && !buyerLock && <Detail selectedBedrooms={beds} key={active.id} broker={broker} collection={collection?.slug} d={active} stations={stations} network={network} saved={favourites.ids.includes(active.id)} toggleFavourite={()=>toggleFavourite(active.id)} close={() => setSelected(null)}/>}
+    {shortlist && !active && !admin && !howItWorks && !buyerLock && <Favourites
+      items={items} ids={visibleFavourites} toggle={toggleFavourite} persistent={favourites.persistent}
+      broker={broker} collection={collection?.slug} focusId={shortlist.focusId}
+      close={() => setShortlist(null)} open={id => {setShortlist({focusId: id}); setSelected(id);}}
+    />}
+    {active && !admin && !howItWorks && !buyerLock && <Detail fromFavourites={Boolean(shortlist)} selectedBedrooms={beds} key={active.id} broker={broker} collection={collection?.slug} d={active} stations={stations} network={network} saved={favourites.ids.includes(active.id)} toggleFavourite={()=>toggleFavourite(active.id)} close={() => setSelected(null)}/>}
     {wechatFromLink && !admin && !howItWorks && !loading && !buyerLock && hasWeChat(broker) &&
       <WeChatDialog broker={broker} close={()=>setWechatFromLink(false)}/>}
   </div>;
