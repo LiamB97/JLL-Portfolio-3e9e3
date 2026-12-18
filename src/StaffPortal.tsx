@@ -19,6 +19,7 @@ import BrokerProfile from './BrokerProfile';
 import StaffUsers from './StaffUsers';
 import type {Development} from './types';
 import type {BrochureCollection,StaffUser,StaffRequest} from './staff-types';
+const emptyStock:Development[]=[];
 const staffStartTab=(role?:StaffUser['role'])=>workspaceStartTab(location.search,role);
 function staffAccessLink() {
  const hash=location.hash;
@@ -29,7 +30,10 @@ function staffAccessLink() {
 }
 
 export default function StaffPortal(){
- const [user,setUser]=useState<StaffUser|null>(null),[csrf,setCsrf]=useState(''),[ready,setReady]=useState(false),[status,setStatus]=useState({setupRequired:false,setupConfigured:false}),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[tab,setTab]=useState(staffStartTab),[visited,setVisited]=useState<string[]>(()=>[staffStartTab()]),[privateItems,setPrivateItems]=useState<Development[]>([]);
+ const [user,setUser]=useState<StaffUser|null>(null),[csrf,setCsrf]=useState(''),[ready,setReady]=useState(false),[status,setStatus]=useState({setupRequired:false,setupConfigured:false}),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[tab,setTab]=useState(staffStartTab),[visited,setVisited]=useState<string[]>(()=>[staffStartTab()]);
+ const [stock,setStock]=useState<Development[]|'loading'|'failed'>('loading');
+ const activeCsrf=useRef(csrf), stockRequest=useRef(0);
+ const stockReady=Array.isArray(stock), privateItems=stockReady?stock:emptyStock;
  const buyerTools=!!user&&canUseBuyerTools(user.role), stockTools=!!user&&canManagePortfolioStock(user.role);
  const [brochureStart,setBrochureStart]=useState<BrochureCollection|null>(null);
  const content=useRef<HTMLDivElement>(null), focusSection=useRef(false);
@@ -61,12 +65,29 @@ export default function StaffPortal(){
   });
   const data=response.headers.get('Content-Type')?.includes('application/json') ? await response.json().catch(()=>null) : null;
   if(data===null)throw Error('The portfolio could not complete the request. Please try again.');
-  if(response.status===401){setUser(null);setCsrf('');setBrochureStart(null);}
+  if(response.status===401&&activeCsrf.current===csrf){setUser(null);setCsrf('');setStock('loading');setBrochureStart(null);}
   if(!response.ok)throw Error(data.error||'Request failed.');
   return data;
  },[csrf]);
- const refreshPrivate=useCallback(async()=>{if(buyerTools)setPrivateItems(await request('developments',undefined,'GET'));},[buyerTools,request]);
- useEffect(()=>{void refreshPrivate().catch(e=>setMessage(e.message));},[refreshPrivate]);
+ const refreshPrivate=useCallback(async(initial=false)=>{
+  if(!buyerTools||activeCsrf.current!==csrf)return;
+  const load=++stockRequest.current;
+  if(initial)setStock('loading');
+  try{
+   const items=await request('developments',undefined,'GET');
+   if(!Array.isArray(items))throw Error('Unable to load developments.');
+   if(load===stockRequest.current)setStock(items);
+  }catch(error){
+   // Keep the last good list in open editors when a background refresh fails.
+   if(load===stockRequest.current)setStock(previous=>Array.isArray(previous)?previous:'failed');
+   if(!initial)throw error;
+  }
+ },[buyerTools,csrf,request]);
+ useEffect(()=>{
+  activeCsrf.current=csrf;
+  void refreshPrivate(true);
+  return ()=>{stockRequest.current++;};
+ },[csrf,refreshPrivate]);
  useEffect(()=>{if(!user||!csrf)return;let lastInteraction=Date.now();const interaction=()=>{lastInteraction=Date.now();};const ping=()=>{if(document.visibilityState==='visible'&&Date.now()-lastInteraction<5*60000)void request('heartbeat',{}).catch(()=>{});};ping();const timer=window.setInterval(ping,5*60000);document.addEventListener('pointerdown',interaction,{passive:true});document.addEventListener('keydown',interaction);document.addEventListener('scroll',interaction,{passive:true,capture:true});document.addEventListener('visibilitychange',ping);return()=>{clearInterval(timer);document.removeEventListener('pointerdown',interaction);document.removeEventListener('keydown',interaction);document.removeEventListener('scroll',interaction,true);document.removeEventListener('visibilitychange',ping);};},[user?.id,csrf,request]);
  async function authenticate(){
   setBusy(true);
@@ -87,7 +108,7 @@ export default function StaffPortal(){
    const start=staffStartTab(data.user.role);
    setTab(start);
    setVisited([start]);
-   setPrivateItems([]);
+   setStock('loading');
    setBrochureStart(null);
    setPassword('');
    setSetupSecret('');
@@ -101,7 +122,7 @@ export default function StaffPortal(){
   }catch(error){setMessage(error instanceof Error?error.message:'The request failed. Please try again.');}
   finally{setBusy(false);}
  }
- async function logout(){setBusy(true);try{const r=await fetch('/api/access/logout',{method:'POST',headers:{'X-CSRF-Token':csrf}});if(!r.ok&&r.status!==401)throw Error('Sign-out failed. Please retry.');setUser(null);setCsrf('');setPrivateItems([]);setBrochureStart(null);setMessage('Signed out.');}catch(e){setMessage(e instanceof Error?e.message:'Unable to sign out.');}finally{setBusy(false);}}
+ async function logout(){setBusy(true);try{const r=await fetch('/api/access/logout',{method:'POST',headers:{'X-CSRF-Token':csrf}});if(!r.ok&&r.status!==401)throw Error('Sign-out failed. Please retry.');setUser(null);setCsrf('');setStock('loading');setBrochureStart(null);setMessage('Signed out.');}catch(e){setMessage(e instanceof Error?e.message:'Unable to sign out.');}finally{setBusy(false);}}
  function navigate(next:string){if(!user||!workspaceGroups(user.role).some(g=>g.items.some(i=>i.id===next)))return;focusSection.current=tab!==next;setTab(next);setVisited(old=>old.includes(next)?old:[...old,next]);window.scrollTo({top:0,behavior:'instant'});}
  function brochureFromCollection({slug,title,developmentIds,language}:BrochureCollection){
   setBrochureStart({slug,title,developmentIds,language});
@@ -155,8 +176,14 @@ export default function StaffPortal(){
  {tab==='activity'&&canViewTeamActivity(user.role)&&<StaffActivity request={request}/>}
  {tab==='analytics'&&user.role==='admin'&&<StaffAnalytics request={request}/>}
  {tab==='buyer-access'&&user.role==='admin'&&<StaffBuyerAccess request={request}/>}
- {buyerTools&&visited.includes('brochures')&&<div hidden={tab!=='brochures'}><StaffBrochures startCollection={brochureStart} onProfile={()=>navigate('profile')} active={tab==='brochures'} items={privateItems} user={user} request={request}/></div>}
- {buyerTools&&visited.includes('collections')&&<div hidden={tab!=='collections'}><StaffCollections user={user} onBrochure={brochureFromCollection} onCampaign={()=>navigate('your-first-home')} active={tab==='collections'} items={privateItems} request={request}/></div>}
+ {buyerTools&&['collections','brochures','developments','pending'].includes(tab)&&(
+  stock==='failed'?<div className="admin-panel action-row">
+   <p role="alert">Unable to load developments.</p>
+   <button type="button" onClick={()=>void refreshPrivate(true)}>Retry</button>
+  </div>:stock==='loading'&&<p role="status">Loading developments…</p>
+ )}
+ {buyerTools&&visited.includes('brochures')&&<div hidden={tab!=='brochures'}><StaffBrochures startCollection={brochureStart} onProfile={()=>navigate('profile')} active={tab==='brochures'} items={privateItems} stockReady={stockReady} user={user} request={request}/></div>}
+ {buyerTools&&visited.includes('collections')&&<div hidden={tab!=='collections'}><StaffCollections user={user} onBrochure={brochureFromCollection} onCampaign={()=>navigate('your-first-home')} active={tab==='collections'} items={privateItems} stockReady={stockReady} request={request}/></div>}
  {buyerTools&&tab==='your-first-home'&&<StaffYourFirstHome user={user} request={request}/>}
  {stockTools&&visited.includes('developments')&&<div hidden={tab!=='developments'}><DevelopmentManager items={privateItems} user={user} request={request} onChange={refreshPrivate}/></div>}
  {stockTools&&visited.includes('pending')&&<div hidden={tab!=='pending'}><PendingInput items={privateItems} user={user} request={request} onChange={refreshPrivate}/></div>}
