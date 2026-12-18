@@ -12,13 +12,13 @@ import type {BrochureCollection, StaffCollection, StaffRequest, StaffUser} from 
 import {YourFirstHomeShortcut} from './StaffYourFirstHome';
 import AdminSavedItems from './AdminSavedItems';
 
-export default function StaffCollections({items, request, user, active = true, onCampaign, onBrochure}: {
-  items: Development[]; request: StaffRequest; user: StaffUser; active?: boolean;
+export default function StaffCollections({items, stockReady, request, user, active = true, onCampaign, onBrochure}: {
+  items: Development[]; stockReady: boolean; request: StaffRequest; user: StaffUser; active?: boolean;
   onCampaign: () => void; onBrochure: (collection: BrochureCollection) => void;
 }) {
   const [transport, setTransport] = useState(emptyTransportDefaults);
   const [collections, setCollections] = useState<StaffCollection[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selection, setSelection] = useState<string[]>([]);
   const [title, setTitle] = useState(collectionTitles.en);
   const [language, setLanguage] = useState<BuyerLanguage>('en');
   const [editing, setEditing] = useState<string | null>(null);
@@ -33,6 +33,12 @@ export default function StaffCollections({items, request, user, active = true, o
   const [savedVersion, setSavedVersion] = useState({fields: '', passwordProtected: false});
   const isAdmin = user.role === 'admin';
   const saved = collections.find(collection => collection.id === editing);
+  // Keep unavailable picks in the editor until the broker confirms their removal.
+  const selected = selection.filter(id => items.some(d => d.id === id));
+  const unavailable = saved?.developmentIds.filter(id => selection.includes(id) && !selected.includes(id)) ?? [];
+  const warning = !unavailable.length ? '' : unavailable.length === 1
+    ? '1 saved development is unavailable. Saving will remove it from this collection.'
+    : `${unavailable.length} saved developments are unavailable. Saving will remove them from this collection.`;
   const fields = {title, developmentIds: selected, transportDefaults: transport, language};
   const dirty = Boolean(link && (savedVersion.fields !== JSON.stringify(fields) || savedVersion.passwordProtected !== protectedLink));
   const choices = items.filter(d => `${d.name} ${d.area} ${d.postcode}`.toLowerCase().includes(query.toLowerCase()));
@@ -59,6 +65,7 @@ export default function StaffCollections({items, request, user, active = true, o
   }, [wechatDraft]);
 
   async function save(rotate = false) {
+    if (warning && !confirm(warning + (rotate ? '\n\nReplace the password and save changes?' : '\n\nSave changes?'))) return;
     setBusy(true);
     setMessage('');
     const passwordAction = rotate ? 'rotate' : protectedLink !== savedVersion.passwordProtected
@@ -66,6 +73,7 @@ export default function StaffCollections({items, request, user, active = true, o
     try {
       const collection: StaffCollection = await request(editing ? 'collections/' + editing : 'collections',
         {...fields, passwordAction});
+      if (unavailable.length) setSelection(old => old.filter(id => !unavailable.includes(id)));
       setCollections(old => editing ? old.map(row => row.id === collection.id ? collection : row) : [...old, collection]);
       setSavedVersion({fields: JSON.stringify(fields), passwordProtected: collection.passwordProtected});
       setProtectedLink(collection.passwordProtected);
@@ -84,7 +92,7 @@ export default function StaffCollections({items, request, user, active = true, o
     setQuery('');
     setTransport(emptyTransportDefaults());
     setEditing(null);
-    setSelected([]);
+    setSelection([]);
     setTitle(collectionTitles.en);
     setLanguage('en');
     setLink('');
@@ -95,6 +103,7 @@ export default function StaffCollections({items, request, user, active = true, o
   }
 
   function edit(collection: StaffCollection) {
+    if (!stockReady) return;
     const ids = collection.developmentIds.filter(id => items.some(d => d.id === id));
     const defaults = collection.transportDefaults ?? emptyTransportDefaults();
     setSavedVersion({
@@ -107,7 +116,7 @@ export default function StaffCollections({items, request, user, active = true, o
     setEditing(collection.id);
     setTitle(collection.title);
     setLanguage(buyerLanguage(collection.language));
-    setSelected(ids);
+    setSelection(collection.developmentIds);
     setLink(buyerLink(collection));
     setProtectedLink(Boolean(collection.passwordProtected));
     setMessage('');
@@ -169,7 +178,7 @@ export default function StaffCollections({items, request, user, active = true, o
         <WeChatIcon size={17}/> Copy for WeChat
       </button>
       <a href={buyerLink(collection)} target="_blank" rel="noopener noreferrer">Preview <ExternalLink size={13}/></a>
-      <button disabled={busy} onClick={() => edit(collection)}>Edit & share</button>
+      <button disabled={busy || !stockReady} onClick={() => edit(collection)}>Edit & share</button>
       {!isAdmin && <button aria-label={'Delete ' + collection.title} onClick={() => void remove(collection)} disabled={busy}><Trash2 size={14}/> Remove</button>}
     </>;
   }
@@ -203,11 +212,12 @@ export default function StaffCollections({items, request, user, active = true, o
         <label>Collection title<input value={title} maxLength={100} dir="auto" onChange={e => setTitle(e.target.value)}/></label>
         <label>Find developments<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Name, area or postcode"/></label>
         <p>{selected.length} selected · Choose up to 50 developments</p>
+        {warning && <p role="alert"><strong>{warning}</strong></p>}
         <div className="collection-choices">
-          {!choices.length && <p>No developments match this search.</p>}
+          {stockReady && !choices.length && <p>No developments match this search.</p>}
           {choices.map(d => <label className="collection-choice" key={d.id}>
             <input type="checkbox" checked={selected.includes(d.id)} disabled={!selected.includes(d.id) && selected.length >= 50}
-              onChange={() => setSelected(old => old.includes(d.id) ? old.filter(id => id !== d.id) : [...old, d.id])}/>
+              onChange={() => setSelection(old => old.includes(d.id) ? old.filter(id => id !== d.id) : [...old, d.id])}/>
             <span><strong>{d.name}</strong><small>{d.area} · {d.postcode}</small></span>
           </label>)}
         </div>
@@ -230,7 +240,7 @@ export default function StaffCollections({items, request, user, active = true, o
             <div className="action-row">
               <button onClick={() => void navigator.clipboard.writeText(saved.password!).then(() => setMessage('Password copied.'))
                 .catch(() => setMessage('Select and copy the password manually.'))}><Copy size={15}/> Copy password</button>
-              {saved.passwordProtected && <button disabled={busy} onClick={() => void save(true)}>Replace collection password</button>}
+              {saved.passwordProtected && <button disabled={busy || !stockReady || !selected.length} onClick={() => void save(true)}>Replace collection password</button>}
             </div>
           </div>}
           <div className="action-row">
