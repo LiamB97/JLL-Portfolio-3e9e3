@@ -5,6 +5,7 @@ import {brochureShareLinks} from '../shared/brochure-sharing';
 import {outlookDraft} from '../shared/email-draft';
 import {brochureTitles,buyerLanguage,buyerLanguages,type BuyerLanguage} from '../shared/buyer-language';
 import BrochureCover from './BrochureCover';
+import {developmentMatcher} from './development-search';
 import StaffBrochureManagement from './StaffBrochureManagement';
 import WhatsAppIcon from './WhatsAppIcon';
 import type {BrochureInput} from './brochure';
@@ -358,7 +359,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
           </label>
           <p>{chosen.length} of {BROCHURE_MAX_DEVELOPMENTS} developments selected</p>
           <div className="collection-choices">
-            {items.filter(d => `${d.name} ${d.area} ${d.postcode}`.toLowerCase().includes(query.toLowerCase())).map(d =>
+            {items.filter(developmentMatcher(query)).map(d =>
               <label className="collection-choice" key={d.id}>
                 <input type="checkbox" checked={selected.includes(d.id)} disabled={!selected.includes(d.id) && chosen.length >= BROCHURE_MAX_DEVELOPMENTS} onChange={() => {
                   edit();

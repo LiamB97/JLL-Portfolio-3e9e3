@@ -3,6 +3,7 @@ import EmailShare from './EmailShare';
 import {collectionInvitation,portfolioLink} from '../shared/sharing';
 import {buyerLanguage,buyerLanguages,collectionTitles,type BuyerLanguage} from '../shared/buyer-language';
 import {shareCopy} from '../shared/share-copy';
+import {developmentMatcher} from './development-search';
 import WhatsAppIcon from './WhatsAppIcon';
 import WeChatIcon from './WeChatIcon';
 import {useEffect, useRef, useState} from 'react';
@@ -35,7 +36,7 @@ export default function StaffCollections({items, request, user, active = true, o
   const saved = collections.find(collection => collection.id === editing);
   const fields = {title, developmentIds: selected, transportDefaults: transport, language};
   const dirty = Boolean(link && (savedVersion.fields !== JSON.stringify(fields) || savedVersion.passwordProtected !== protectedLink));
-  const choices = items.filter(d => `${d.name} ${d.area} ${d.postcode}`.toLowerCase().includes(query.toLowerCase()));
+  const choices = items.filter(developmentMatcher(query));
   const buyerLink = (collection: StaffCollection) => portfolioLink(location.origin, collection.slug, undefined, collection.language);
   const canStartBrochure = (collection: StaffCollection) =>
     collection.ownerId === user.id && collection.developmentIds.some(id => items.some(item => item.id === id));

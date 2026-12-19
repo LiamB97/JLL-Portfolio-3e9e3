@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Copy,ExternalLink,ArrowRight,LockKeyhole,RefreshCw} from 'lucide-react';
 import {yourFirstHomeCaps} from '../shared/your-first-home';
 import {yourFirstHomeEmbedCode,yourFirstHomeEmbedLink} from './PortfolioEmbed';
+import {developmentMatcher} from './development-search';
 import type {StaffRequest,StaffUser} from './staff-types';
 import {yourFirstHomeShareLink} from '../shared/sharing';
 import {money} from './types';
@@ -27,7 +28,8 @@ export default function StaffYourFirstHome({request,user}:{request:StaffRequest;
  const load=()=>{const version=++loadVersion.current;setError('');void request('your-first-home',undefined,'GET').then(next=>{if(version===loadVersion.current)apply(next);}).catch(e=>{if(version===loadVersion.current)setError(e.message);});};
  useEffect(()=>{load();return()=>{loadVersion.current++;};},[request]);
  const candidates=(data?.candidates??[]).map(row=>{const borough=boroughs[row.id]??row.borough,priceCap=yourFirstHomeCaps[borough]??null;return {...row,borough,priceCap,withinCap:Boolean(priceCap&&row.price!==null&&row.price<=priceCap)};});
- const eligible=candidates.filter(row=>selected.includes(row.id)&&row.withinCap),visible=candidates.filter(row=>(!withinOnly||row.withinCap||selected.includes(row.id)||!row.borough)&&`${row.name} ${row.postcode} ${row.borough}`.toLowerCase().includes(query.toLowerCase()));
+ const matchesCandidate=developmentMatcher(query);
+ const eligible=candidates.filter(row=>selected.includes(row.id)&&row.withinCap),visible=candidates.filter(row=>(!withinOnly||row.withinCap||selected.includes(row.id)||!row.borough)&&matchesCandidate(row));
  const dirty=Boolean(data&&(phone!==data.whatsapp||protectedLink!==data.passwordProtected||Object.keys(boroughs).length||JSON.stringify(selected)!==JSON.stringify(data.developmentIds)));
  async function save(rotate=false){if(!data)return;loadVersion.current++;setBusy(true);setError('');setMessage('');try{const passwordAction=rotate?'rotate':protectedLink!==data.passwordProtected?(protectedLink?'protect':'remove'):undefined;apply(await request('your-first-home',{version:data.version,developmentIds:selected,whatsapp:phone,boroughs,passwordAction},'PUT'));setMessage(rotate?'New collection password generated.':'Shared collection saved. All existing links use the updated selection.');}catch(e){setError(e instanceof Error?e.message:'Unable to save the collection.');}finally{setBusy(false);}}
  async function copy(text:string,label:string){try{await navigator.clipboard.writeText(text);setMessage(label+' copied.');if(label==='Link')void request('your-first-home/share',{}).catch(()=>{});}catch{setError('Select and copy the text manually.');}}
