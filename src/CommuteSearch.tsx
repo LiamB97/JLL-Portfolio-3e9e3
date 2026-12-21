@@ -9,24 +9,24 @@ import type {Development} from './types';
 
 const placeIcon = {University: GraduationCap, Area: MapPin, Landmark};
 
-export default function CommuteSearch({items, onChange, resetKey}: {
-  items: Development[]; onChange: (value: CommuteReport | null) => void; resetKey: number;
+export default function CommuteSearch({items, report, onChange, resetKey}: {
+  items: Development[]; report: CommuteReport | null; onChange: (value: CommuteReport | null) => void; resetKey: number;
 }) {
   const {language, t} = useLocale();
   const optionsId = useId();
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [place, setPlace] = useState<CommutePlace | null>(null);
+  const [query, setQuery] = useState(report?.destination.name ?? report?.destination.postcode ?? '');
+  const [place, setPlace] = useState(() => report && 'id' in report.destination ? report.destination : null);
   const [suggest, setSuggest] = useState(false);
   const [highlight, setHighlight] = useState(-1);
-  const [date, setDate] = useState(nextCommuteDay);
-  const [time, setTime] = useState('09:00');
-  const [mode, setMode] = useState<CommuteReport['mode']>('public');
-  const [minutes, setMinutes] = useState(45);
+  const [date, setDate] = useState(() => report?.date ?? nextCommuteDay());
+  const [time, setTime] = useState(report?.time ?? '09:00');
+  const [mode, setMode] = useState<CommuteReport['mode']>(report?.mode ?? 'public');
+  const [minutes, setMinutes] = useState(report?.maxMinutes ?? 45);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [checked, setChecked] = useState(0);
-  const [report, setReport] = useState<CommuteReport | null>(null);
+  const previousResetKey = useRef(resetKey);
   const controller = useRef<AbortController | null>(null);
   const run = useRef(0);
   const postcode = fullCommutePostcode(query);
@@ -41,11 +41,12 @@ export default function CommuteSearch({items, onChange, resetKey}: {
     if (highlight >= 0) document.getElementById(optionsId + '-' + highlight)?.scrollIntoView({block: 'nearest'});
   }, [highlight, optionsId]);
   useEffect(() => {
+    if (previousResetKey.current === resetKey) return;
+    previousResetKey.current = resetKey;
     run.current++;
     controller.current?.abort();
     setOpen(false);
     setBusy(false);
-    setReport(null);
     setQuery('');
     setPlace(null);
     setSuggest(false);
@@ -55,7 +56,6 @@ export default function CommuteSearch({items, onChange, resetKey}: {
   }, [resetKey]);
 
   function edit() {
-    setReport(null);
     onChange(null);
     setMessage('');
   }
@@ -114,7 +114,6 @@ export default function CommuteSearch({items, onChange, resetKey}: {
       await Promise.all(Array.from({length: Math.min(2, batches.length)}, worker));
       if (run.current !== id || abort.signal.aborted || !last) return;
       const complete = {...(last as Omit<CommuteReport, 'maxMinutes'>), results, maxMinutes: minutes};
-      setReport(complete);
       onChange(complete);
     } catch (error) {
       if (run.current === id && !abort.signal.aborted) {
@@ -183,7 +182,7 @@ export default function CommuteSearch({items, onChange, resetKey}: {
                 onChange={event => {
                   const value = Number(event.target.value);
                   setMinutes(value);
-                  if (report && value >= 5 && value <= 180) {const next = {...report, maxMinutes: value}; setReport(next); onChange(next);}
+                  if (report && value >= 5 && value <= 180) onChange({...report, maxMinutes: value});
                 }}/></label>
               <label>{t('Arrive on')}<input required type="date" min={today}
                 max={new Date(Date.parse(today + 'T12:00:00Z') + 28 * 86400000).toISOString().slice(0, 10)}

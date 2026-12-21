@@ -203,7 +203,7 @@ function App() {
           </div><div className="discovery-filter-checks"><label><input type="checkbox" checked={favouritesOnly} onChange={e=>{setFavouritesOnly(e.target.checked);if(e.target.checked)setShowFavouriteHighlights(true);setSelected(null);}}/><span>{t('Show favourites only')} ({visibleFavourites.length})</span></label>{collection&&!collectionOnly&&<label><input type="checkbox" checked={featuredOnly} onChange={e=>{setFeaturedOnly(e.target.checked);if(e.target.checked)setHighlightsEnabled(true);}}/><span>{t('Show featured only')}</span></label>}</div>
           <p className="area-filter-note">{t("Areas show developments within 2 km of the named centre. Regions are approximate geographic sectors.")}</p>
         </Modal>}
-        <CommuteSearch items={items} onChange={changeCommute} resetKey={commuteResetKey}/>
+        <CommuteSearch items={items} report={commute} onChange={changeCommute} resetKey={commuteResetKey}/>
         {view==='map'&&(!mobileCollection||Boolean(query.trim())||filterCount>0||commute)&&<div className="discovery-count" role="status">{resultCount}</div>}
         {(filterCount>0||commute)&&<div className="discovery-active-filters">
           {activeFilters.map(({id,label,clear})=><button key={id} onClick={clear} aria-label={t('Remove filter {filter}',{filter:label||''})}>
