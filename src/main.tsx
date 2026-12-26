@@ -175,6 +175,8 @@ function App() {
   const toggleFavourite=(id:string)=>{setShowFavouriteHighlights(true);favourites.toggle(id);};
   const resetMap=()=>{reset();setHighlightsEnabled(false);setShowFavouriteHighlights(false);setDimOthers(false);setCollectionFrameKey(0);setSelected(null);setShowFavourites(false);setFilters(false);setView('map');setSort(yourFirstHome?'price':'price-desc');setMapResetKey(n=>n+1);};
   const changeView=(next:View)=>{setView(next);track('view_change',{view_mode:next});};
+  const closeOverlays=()=>{setSelected(null);setShowFavourites(false);setFilters(false);};
+  const openMap=()=>{closeOverlays();changeView('map');};
   const mobileCollection=!admin&&!howItWorks&&!embedded&&!yourFirstHome&&narrow?collection:null;
   const collectionActions={
     broker,active:showHighlights,dimOthers,onlyPicked:featuredOnly,collectionOnly,
@@ -185,8 +187,8 @@ function App() {
     onContact:()=>track('whatsapp_click',{surface:'broker_banner'}),
   };
   return <div className={`portfolio-app ${admin ? 'admin-active' : 'explorer-active'}${yourFirstHome&&!admin?' your-first-home':''}${embedded?' portfolio-embed':''}${mobileCollection?' mobile-collection':''}`}>
-    {!embedded&&<PortfolioHeader onResetMap={resetMap} broker={broker} collection={collection} onContact={collectionActions.onContact} exploring={!admin&&!howItWorks&&!buyerLock&&!loading} staff={admin} view={view} setView={changeView} saved={visibleFavourites.length} openFavourites={()=>{setSelected(null);setShowFavourites(true);track('shortlist_open',{saved_count:visibleFavourites.length});}} onNavigate={()=>{setSelected(null);setShowFavourites(false);setFilters(false);}}/>}
-    {admin ? <Suspense fallback={<p className="staff-portal">{t("Loading staff workspace…")}</p>}><div dir="ltr" lang="en"><StaffPortal/></div></Suspense> : loading?<main className="buyer-loading" role="status">{t('Loading London homes…')}</main> : buyerLock?<BuyerPasswordGate key={buyerLock} scope={buyerLock} unlock={unlock}/> : howItWorks?<Suspense fallback={<p className="staff-portal">{t('Loading guide…')}</p>}><BuyerGuide/></Suspense> : <main className={`discovery-page view-${view}`} aria-label={t("London development explorer")}>
+    {!embedded&&<PortfolioHeader onResetMap={resetMap} broker={broker} collection={collection} onContact={collectionActions.onContact} exploring={!admin&&!howItWorks&&!buyerLock&&!loading} staff={admin} view={view} setView={changeView} saved={visibleFavourites.length} openFavourites={()=>{setSelected(null);setShowFavourites(true);track('shortlist_open',{saved_count:visibleFavourites.length});}} onNavigate={closeOverlays} onOpenMap={openMap}/>}
+    {admin ? <Suspense fallback={<p className="staff-portal">{t("Loading staff workspace…")}</p>}><div dir="ltr" lang="en"><StaffPortal/></div></Suspense> : loading?<main className="buyer-loading" role="status">{t('Loading London homes…')}</main> : buyerLock?<BuyerPasswordGate key={buyerLock} scope={buyerLock} unlock={unlock}/> : howItWorks?<Suspense fallback={<p className="staff-portal">{t('Loading guide…')}</p>}><BuyerGuide onOpenMap={openMap}/></Suspense> : <main className={`discovery-page view-${view}`} aria-label={t("London development explorer")}>
       {mobileCollection&&<MobileCollectionBar collection={mobileCollection} view={view} setView={changeView}
         onBrowsePicks={()=>{reset();setSelected(null);setHighlightsEnabled(true);setFeaturedOnly(!collectionOnly);changeView('list');}} {...collectionActions}/>}
       <div className="discovery-toolbar">
@@ -268,7 +270,7 @@ function App() {
     {/* The lean embed has no analytics collection or second consent prompt. */}
     {!embedded&&<AnalyticsConsent/>}
     {showFirstHomeInformation&&yourFirstHome&&!admin&&!buyerLock&&<YourFirstHomeInformation items={items} broker={broker} close={()=>setShowFirstHomeInformation(false)}/>}
-    {showFavourites&&!admin&&!howItWorks&&!buyerLock&&<Favourites items={items} ids={visibleFavourites} toggle={toggleFavourite} persistent={favourites.persistent} broker={broker} collection={collection?.slug} close={()=>setShowFavourites(false)} open={id=>{setShowFavourites(false);setSelected(id);}}/>}
+    {showFavourites&&!admin&&!howItWorks&&!buyerLock&&<Favourites onOpenMap={openMap} items={items} ids={visibleFavourites} toggle={toggleFavourite} persistent={favourites.persistent} broker={broker} collection={collection?.slug} close={()=>setShowFavourites(false)} open={id=>{setShowFavourites(false);setSelected(id);}}/>}
     {active && !admin && !howItWorks && !buyerLock && <Detail selectedBedrooms={beds} key={active.id} broker={broker} collection={collection?.slug} d={active} stations={stations} network={network} saved={favourites.ids.includes(active.id)} toggleFavourite={()=>toggleFavourite(active.id)} close={() => setSelected(null)}/>}
     {wechatFromLink && !admin && !howItWorks && !loading && !buyerLock && hasWeChat(broker) &&
       <WeChatDialog broker={broker} close={()=>setWechatFromLink(false)}/>}

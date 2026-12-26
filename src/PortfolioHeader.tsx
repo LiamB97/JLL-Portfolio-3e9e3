@@ -19,7 +19,7 @@ export function PortfolioViewSwitcher({view,setView,className='portfolio-views'}
   <button key={value} aria-label={t(label)} aria-pressed={view===value} onClick={()=>setView(value)}><Icon size={17}/><span>{t(label)}</span></button>
  )}</div>;
 }
-export default function PortfolioHeader({exploring,staff,view,setView,saved,openFavourites,onNavigate,broker=null,collection=null,onContact,onResetMap}:{exploring:boolean;staff:boolean;view:PortfolioView;setView:(view:PortfolioView)=>void;saved:number;openFavourites:()=>void;onNavigate:()=>void;broker?:BrokerCard|null;collection?:BuyerCollection|null;onContact?:()=>void;onResetMap?:()=>void}){
+export default function PortfolioHeader({exploring,staff,view,setView,saved,openFavourites,onNavigate,onOpenMap,broker=null,collection=null,onContact,onResetMap}:{exploring:boolean;staff:boolean;view:PortfolioView;setView:(view:PortfolioView)=>void;saved:number;openFavourites:()=>void;onNavigate:()=>void;onOpenMap:()=>void;broker?:BrokerCard|null;collection?:BuyerCollection|null;onContact?:()=>void;onResetMap?:()=>void}){
  const {t,dark}=useLocale(),[menu,setMenu]=useState(false);
  const campaign=collection?.campaign==='your-first-home';
  const homeHref=buyerShareLink(location.href);
@@ -43,7 +43,7 @@ export default function PortfolioHeader({exploring,staff,view,setView,saved,open
    {exploring&&(broker||collection)&&<section className="portfolio-menu-section portfolio-mobile-context">{collection&&<><h3>{collection.title}</h3><p>{collection.developmentIds.length} {t('featured developments · Picked by')} {collection.brokerName}</p><small className="collection-map-key">★ {t('Broker’s selection')} · ♡ {t('Your favourites')}</small></>}{broker&&<><h3>{t('Your JLL broker')}</h3><a className="whatsapp-action" href={contactHref} target="_blank" rel="noopener noreferrer" onClick={onContact}><WhatsAppIcon size={18}/>{broker.name}</a></>}</section>}
    {!staff&&<section className="portfolio-menu-section"><h3>{t('Share with a friend')}</h3><ShareWithFriend inline/></section>}
    <section className="portfolio-menu-section"><h3>{t('Appearance and language')}</h3><Preferences onOpenAnalytics={()=>setMenu(false)}/></section>
-   <nav className="portfolio-menu-links" aria-label={t('Portfolio navigation')}>{exploring&&onResetMap&&<button onClick={()=>{setMenu(false);onResetMap();}}><RotateCcw size={18}/>{t('Reset map')}</button>}<a href="#" onClick={navigate}><MapIcon size={18}/>{t('Back to the map')}</a>{!staff&&<a href="#how-it-works" onClick={navigate}><CircleHelp size={18}/>{t('How it works')}</a>}<a href="#admin" onClick={navigate}><Settings size={18}/>{t('Broker workspace')}</a></nav>
+   <nav className="portfolio-menu-links" aria-label={t('Portfolio navigation')}>{exploring&&onResetMap&&<button onClick={()=>{setMenu(false);onResetMap();}}><RotateCcw size={18}/>{t('Reset map')}</button>}<a href="#" onClick={()=>{setMenu(false);onOpenMap();}}><MapIcon size={18}/>{t('Back to the map')}</a>{!staff&&<a href="#how-it-works" onClick={navigate}><CircleHelp size={18}/>{t('How it works')}</a>}<a href="#admin" onClick={navigate}><Settings size={18}/>{t('Broker workspace')}</a></nav>
   </Modal>}
  </header>;
 }
