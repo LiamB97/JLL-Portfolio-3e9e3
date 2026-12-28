@@ -73,7 +73,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
   const [result, setResult] = useState<{url: string; file: File; missing: string[]; warnings: string[]; assetWarnings: string[]; count: number} | null>(null);
   const appliedCollection = useRef<BrochureCollection | null>(null);
   const editorHeading = useRef<HTMLHeadingElement>(null);
-  const [showCollectionEditor, setShowCollectionEditor] = useState(false);
+  const [revealEditor, setRevealEditor] = useState(false);
 
   async function refresh() {
     setSaved(await request('brochures', undefined, 'GET'));
@@ -94,15 +94,15 @@ export default function StaffBrochures({items, user, request, startCollection, a
     newBrochure(startCollection);
   }, [startCollection, busy, items]);
   useEffect(() => {
-    if (!active || !showCollectionEditor) return;
+    if (!active || !revealEditor) return;
     const frame = requestAnimationFrame(() => {
       const heading = editorHeading.current;
       heading?.focus({preventScroll: true});
       heading?.scrollIntoView({block: 'start', behavior: 'instant'});
-      setShowCollectionEditor(false);
+      setRevealEditor(false);
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, showCollectionEditor]);
+  }, [active, revealEditor]);
 
   const chosen = selected.flatMap(id => {
     const development = items.find(d => d.id === id);
@@ -217,6 +217,9 @@ export default function StaffBrochures({items, user, request, startCollection, a
     setIntro(c.intro);
     setNotes(c.notes);
     setCollection(c.collection);
+    setCollectionChoice(c.collection);
+    setQuery('');
+    setRevealEditor(true);
     try {
       if (row.hasPdf) {
         const response = await fetch('/api/admin/brochures/' + encodeURIComponent(row.id) + '/pdf');
@@ -291,7 +294,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
     setNotes({});
     setQuery('');
     edit();
-    if (source) setShowCollectionEditor(true);
+    if (source) setRevealEditor(true);
     if (ids.length > BROCHURE_MAX_DEVELOPMENTS) {
       setMessage('The first ' + BROCHURE_MAX_DEVELOPMENTS + ' developments were added. You can change the selection below.');
     }
