@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {Search, X} from 'lucide-react';
 import {useLocale} from './i18n';
 
@@ -6,6 +6,7 @@ const examples = ['Southbank', 'Mayfair', 'Canary Wharf', 'SW1'];
 
 export default function DiscoverySearch({query, setQuery, narrow}: {query: string; setQuery: (value: string) => void; narrow: boolean}) {
   const {t} = useLocale();
+  const searchInput = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
   const [example, setExample] = useState('');
   const canPrompt = !query && !focused;
@@ -53,12 +54,15 @@ export default function DiscoverySearch({query, setQuery, narrow}: {query: strin
   return <form className="discovery-search" role="search" onSubmit={event => event.preventDefault()}>
     <Search size={19} aria-hidden="true"/>
     <div className="discovery-search-input" data-show-example={showExample}>
-      <input autoComplete="off" aria-label={t('Search by area, development or postcode')}
+      <input ref={searchInput} autoComplete="off" aria-label={t('Search by area, development or postcode')}
         placeholder={t(narrow ? 'Area, name or postcode' : 'Search an area, development or postcode')}
         value={query} onChange={event => setQuery(event.target.value)} onFocus={() => {setFocused(true);setExample('');}}
         onBlur={() => setFocused(false)}/>
       {showExample && <span className="discovery-search-example" aria-hidden="true"><bdi>{example}</bdi></span>}
     </div>
-    {query && <button type="button" className="clear-search" aria-label={t('Clear search')} onClick={() => setQuery('')}><X size={15}/></button>}
+    {query && <button type="button" className="clear-search" aria-label={t('Clear search')} onClick={() => {
+      setQuery('');
+      searchInput.current?.focus();
+    }}><X size={15}/></button>}
   </form>;
 }
