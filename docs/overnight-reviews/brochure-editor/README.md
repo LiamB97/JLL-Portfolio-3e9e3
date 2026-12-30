@@ -14,3 +14,12 @@ The broker can verify the shortlist and start personalising the brochure immedia
 ## Verification
 
 Both **Create brochure** in Buyer collections and **Use collection** in PDF brochures open the populated editor. The browser replay used the same 390 × 664 viewport, sample data and delayed draft response before and after. The buyer map-to-list and development enquiry checks also passed. The production build and all 194 existing tests passed on the candidate. Mobile screenshots were captured in Chromium using phone emulation.
+
+## Reopening a saved brochure
+
+Run this check on desktop and phone with two saved brochures linked to different buyer collections. Use collections whose development names are easy to distinguish. Include a third saved brochure without a collection.
+
+1. Use the first collection, then type one of its development names in the editor search.
+2. Open the second saved brochure. The editor heading should receive keyboard focus and scroll into view. The search should be empty, all saved picks should be checked, and their order in the shortlist should match the draft. The picker and the “From” line should both show the second collection.
+3. Search again and switch back to the first saved brochure. Verify the same details against its saved settings.
+4. With a search active, open the standalone brochure. Its picks should be visible, the picker should read “Choose a collection”, and the “From” line should disappear.
