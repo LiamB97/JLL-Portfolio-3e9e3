@@ -45,8 +45,9 @@ function download(url: string, name: string) {
   link.click();
 }
 
-export default function StaffBrochures({items, user, request, startCollection, active = true, onProfile}: {
+export default function StaffBrochures({items, stockReady, user, request, startCollection, active = true, onProfile}: {
   items: Development[];
+  stockReady: boolean;
   user: StaffUser;
   request: StaffRequest;
   startCollection?: BrochureCollection | null;
@@ -70,7 +71,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
   const [saved, setSaved] = useState<Saved[]>([]);
   const [savedId, setSavedId] = useState('');
   const [version, setVersion] = useState<number | undefined>();
-  const [result, setResult] = useState<{url: string; file: File; missing: string[]; warnings: string[]; assetWarnings: string[]; count: number} | null>(null);
+  const [result, setResult] = useState<{url: string; file: File; missing: string[]; warnings: string[]; assetWarnings: string[]; developmentIds: string[]} | null>(null);
   const appliedCollection = useRef<BrochureCollection | null>(null);
   const editorHeading = useRef<HTMLHeadingElement>(null);
   const [showCollectionEditor, setShowCollectionEditor] = useState(false);
@@ -110,6 +111,11 @@ export default function StaffBrochures({items, user, request, startCollection, a
   });
   const shareLinks = brochureShareLinks(location.origin, user.shareSlug, collection, title, user.name, language);
   const config: Settings = {title, language, clientName, intro, notes, collection, developmentIds: chosen.map(d => d.id)};
+  const savedBrochure = saved.find(row => row.id === savedId);
+  const unavailable = savedBrochure?.config.developmentIds.filter(id => selected.includes(id) && !config.developmentIds.includes(id)) ?? [];
+  const warning = !unavailable.length ? '' : unavailable.length === 1
+    ? '1 saved development is unavailable. Saving will remove it and any related notes from this brochure.'
+    : `${unavailable.length} saved developments are unavailable. Saving will remove them and any related notes from this brochure.`;
   const eligibleCollections = collections.filter(row => row.developmentIds.some(id => items.some(item => item.id === id)));
   const selectedCollection = eligibleCollections.find(row => row.slug === collectionChoice);
   const linkedCollection = collections.find(row => row.slug === collection);
@@ -121,8 +127,10 @@ export default function StaffBrochures({items, user, request, startCollection, a
 
   function move(index: number, offset: number) {
     edit();
-    const ids = chosen.map(d => d.id);
-    [ids[index], ids[index + offset]] = [ids[index + offset], ids[index]];
+    // Reorder the visible picks without dropping unavailable ones before confirmation.
+    const ids = [...selected];
+    const from = ids.indexOf(chosen[index].id), to = ids.indexOf(chosen[index + offset].id);
+    [ids[from], ids[to]] = [ids[to], ids[from]];
     setSelected(ids);
   }
 
@@ -135,15 +143,23 @@ export default function StaffBrochures({items, user, request, startCollection, a
     });
     setSavedId(row.id);
     setVersion(row.version);
+    if (unavailable.length) setSelected(row.config.developmentIds);
+    if (!file) setResult(null);
     await refresh();
   }
 
   async function save() {
+    // A freshly generated PDF can be retried, but an older shortlist must not be reattached.
+    const file = result && result.developmentIds.length === config.developmentIds.length &&
+      result.developmentIds.every((id, index) => id === config.developmentIds[index]) ? result.file : undefined;
+    const pdfWarning = savedBrochure?.hasPdf && !file
+      ? ' The saved PDF will be removed. Regenerate it before sharing.' : '';
+    if (warning && !confirm(warning + pdfWarning + '\n\nSave brochure?')) return;
     setBusy(true);
     setMessage('');
     try {
-      await persist(result?.file);
-      setMessage(result && result.file.size > BROCHURE_MAX_SAVED_BYTES
+      await persist(file);
+      setMessage(file && file.size > BROCHURE_MAX_SAVED_BYTES
         ? 'Brochure settings saved. Download the PDF now. It exceeds the 3.5MB limit for saved files.'
         : 'Brochure saved in your workspace. You can reopen it after signing in again.');
     } catch (error) {
@@ -154,6 +170,8 @@ export default function StaffBrochures({items, user, request, startCollection, a
   }
 
   async function generate() {
+    const action = savedBrochure?.hasPdf ? 'Regenerate and replace the saved PDF?' : 'Generate and save the PDF?';
+    if (warning && !confirm(warning + '\n\n' + action)) return;
     let preparing = true;
     setBusy(true);
     setMessage('');
@@ -185,7 +203,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
       if (brand.fallback) assetWarnings.push('Some branding images could not load. Review the text and contact links before sharing.');
       if (localized.untranslated.length) assetWarnings.push('English listing copy was used for ' +
         chosen.filter(item => localized.untranslated.includes(item.id)).map(item => item.name).join(', ') + '. Review before sharing.');
-      setResult({url: URL.createObjectURL(file), file, missing, assetWarnings, warnings: pdf.brochureWarnings, count: chosen.length});
+      setResult({url: URL.createObjectURL(file), file, missing, assetWarnings, warnings: pdf.brochureWarnings, developmentIds: config.developmentIds});
       try {
         await persist(file);
         setMessage(file.size > BROCHURE_MAX_SAVED_BYTES
@@ -204,13 +222,14 @@ export default function StaffBrochures({items, user, request, startCollection, a
   }
 
   async function open(row: Saved) {
+    if (!stockReady) return;
     setBusy(true);
     setMessage('');
     setResult(null);
     const c = row.config;
     setSavedId(row.id);
     setVersion(row.version);
-    setSelected(c.developmentIds.filter(id => items.some(d => d.id === id)));
+    setSelected(c.developmentIds);
     setTitle(c.title);
     setLanguage(buyerLanguage(c.language));
     setClientName(c.clientName ?? '');
@@ -222,7 +241,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
         const response = await fetch('/api/admin/brochures/' + encodeURIComponent(row.id) + '/pdf');
         if (!response.ok) throw Error('The saved PDF could not load. Regenerate it from this draft.');
         const file = new File([await response.blob()], row.filename, {type: 'application/pdf'});
-        setResult({url: URL.createObjectURL(file), file, missing: [], warnings: [], assetWarnings: [], count: c.developmentIds.length});
+        setResult({url: URL.createObjectURL(file), file, missing: [], warnings: [], assetWarnings: [], developmentIds: c.developmentIds});
       }
       setMessage('Saved brochure opened. Regenerate the PDF to include the latest layout, prices and profile details.');
     } catch (error) {
@@ -342,7 +361,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
       {saved.map(row => <div className="saved-brochure-row" key={row.id}>
         <div><strong>{row.title}</strong><small>{row.config.developmentIds.length} developments · {row.hasPdf ? (row.size / 1000000).toFixed(1) + 'MB PDF' : 'Draft settings'} · Saved {new Date(row.updatedAt).toLocaleString('en-GB')}</small></div>
         <div className="action-row">
-          <button disabled={busy} onClick={() => void open(row)}>Open brochure</button>
+          <button disabled={busy || !stockReady} onClick={() => void open(row)}>Open brochure</button>
           {row.hasPdf && <a href={'/api/admin/brochures/' + row.id + '/pdf'} download={row.filename}>Download PDF</a>}
           <button disabled={busy} onClick={() => void remove(row)} aria-label={'Remove saved brochure ' + row.title}><Trash2 size={16}/></button>
         </div>
@@ -357,6 +376,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
             <Search size={16}/><input type="search" aria-label="Find developments for brochure" value={query} onChange={e => setQuery(e.target.value)} placeholder="Name, area or postcode"/>
           </label>
           <p>{chosen.length} of {BROCHURE_MAX_DEVELOPMENTS} developments selected</p>
+          {warning && <p role="alert"><strong>{warning}</strong></p>}
           <div className="collection-choices">
             {items.filter(d => `${d.name} ${d.area} ${d.postcode}`.toLowerCase().includes(query.toLowerCase())).map(d =>
               <label className="collection-choice" key={d.id}>
@@ -423,7 +443,7 @@ export default function StaffBrochures({items, user, request, startCollection, a
     {(message || progress) && <p role="status" className="admin-message">{progress || message}</p>}
     {result && <section className="admin-panel brochure-result">
       <h2>3. Review and share</h2>
-      <p>{(result.file.size / 1000000).toFixed(1)}MB · {result.count} developments · PDF brochure</p>
+      <p>{(result.file.size / 1000000).toFixed(1)}MB · {result.developmentIds.length} developments · PDF brochure</p>
       {result.missing.length > 0 && <p role="status">Photography could not be included for {result.missing.join(', ')}. Review the placeholders before sharing.</p>}
       {result.assetWarnings.length > 0 && <p role="status">{result.assetWarnings.join(' ')}</p>}
       {result.warnings.length > 0 && <p role="status">Copy shortened to fit the page for {result.warnings.join(', ')}.</p>}
