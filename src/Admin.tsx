@@ -1,4 +1,5 @@
 import SourceReview from './SourceReview';
+import {developmentMatcher} from './development-search';
 import {startingPrice,unitLabel} from '../shared/pricing';
 import {listingLanguages} from '../shared/buyer-language';
 import {useEffect,useMemo,useState} from 'react';
@@ -24,7 +25,8 @@ export default function Admin({items,onChange,user,request,pending,pendingAssign
  const assignmentDirty=Boolean(pending&&(teamNote!==pending.teamNote||(assignedTo||null)!==pending.assignedTo));
  const pendingDirty=Boolean(pending&&(JSON.stringify(record)!==JSON.stringify(pending.data)||assignmentDirty));
  const duplicate=record&&!pending&&items.find(d=>d.id!==editing&&((normal(d.name)&&normal(d.name)===normal(record.name))||(record.sourceUrl&&d.sourceUrl===record.sourceUrl)));
- const visibleStock=items.filter(d=>`${d.name} ${d.area} ${d.postcode}`.toLowerCase().includes(stockQuery.toLowerCase())&&(!pricingOnly||d.bedrooms.some(b=>startingPrice(d,b)===null)));
+ const matchesStock=developmentMatcher(stockQuery);
+ const visibleStock=items.filter(d=>matchesStock(d)&&(!pricingOnly||d.bedrooms.some(b=>startingPrice(d,b)===null)));
  const refreshDrafts=async()=>setDrafts(await request('drafts',undefined,'GET'));
  useEffect(()=>{if(!pending)void refreshDrafts().catch(e=>setMessage(e.message));},[request]);
  const updateField=(key:string,value:unknown)=>{if(key==='bedrooms'&&Array.isArray(value)){const unitPrices=Object.fromEntries(Object.entries(record?.unitPrices||{}).filter(([beds])=>value.includes(Number(beds))));setReviewed(false);setDraft(pretty({...record,bedrooms:value,unitPrices}));return;}setReviewed(false);setDraft(pretty({...record,...(key==='description'?{translations:{}}:{}),[key]:value}));};

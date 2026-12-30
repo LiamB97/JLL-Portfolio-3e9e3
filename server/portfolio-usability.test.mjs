@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {searchDevelopments} from '../src/portfolio-search.ts';
+import {developmentMatcher} from '../src/development-search.ts';
 import {workspaceGroups,workspaceStartTab} from '../src/workspace.ts';
 const defaults={query:'',region:'',area:'',beds:'',budget:'',featuredOnly:false,featuredIds:[],favouritesOnly:false,favouriteIds:[],commute:null,sort:'curated'};
 const homes=[
@@ -25,6 +26,39 @@ test('shared collections keep picked homes first across listing sorts and preser
 });
 test('starting-price filters include their boundary and never treat an unknown price as an affordable home',()=>{
  assert.deepEqual(find({budget:'500000'}),['studio']);assert.deepEqual(find({budget:'1000000',sort:'price'}),['studio','family']);assert.deepEqual(find({sort:'price'}),['studio','family','unknown']);assert.deepEqual(find({beds:'0'}),['studio']);assert.deepEqual(find({query:'  sw1a 2aa  '}),['studio']);
+});
+test('full postcode search ignores case and spacing while respecting the other filters',()=>{
+ for(const query of ['SW1A2AA','  sw1a   2Aa  ','SW1A\u00a02AA']) assert.deepEqual(find({query}),['studio']);
+ assert.deepEqual(find({query:'se109aa',beds:'1'}),[]);
+ assert.deepEqual(find({query:'sw1a 2'}),['studio']);
+ assert.deepEqual(find({query:'WestMINSTER',sort:'price'}),['studio','unknown']);
+ assert.deepEqual(find({query:'riverSIDE'}),['family']);
+ assert.equal(homes[1].postcode,'SW1A 2AA');
+});
+test('districts stay distinct from sectors and full postcodes never match suffixes',()=>{
+ const rows=['E1 4AA','E14 5AB','SE1 4AA','SE14 5AB'].map(postcode=>({...homes[0],postcode}));
+ const search=query=>searchDevelopments(rows,{...defaults,query}).map(d=>d.postcode);
+ assert.deepEqual(search('E1'),['E1 4AA','E14 5AB']);
+ for(const query of ['E14','E145','e145a','E14 5A','E145AB']) assert.deepEqual(search(query),['E14 5AB']);
+ assert.deepEqual(search('E1 4A'),['E1 4AA']);
+ assert.deepEqual(search('e14aa'),['E1 4AA']);
+ assert.deepEqual(search('E1 4AA'),['E1 4AA']);
+});
+test('staff candidate searches also match boroughs and compact stored postcodes',()=>{
+ const candidate={name:'The Oria at 100 Kensington',borough:'Kensington and Chelsea',postcode:'e14aa'};
+ for(const query of ['and Chelsea','at 100 Ke','E1 4AA','e14aa']) assert.ok(developmentMatcher(query)(candidate));
+ assert.equal(developmentMatcher('E14')(candidate),false);
+ assert.equal(candidate.postcode,'e14aa');
+});
+test('postcode searches preserve borough phrases and trailing address text without matching suffixes',()=>{
+ const candidate={name:'Riverside',postcode:'E1 4AA',borough:'Tower Hamlets'};
+ const phrase=developmentMatcher('E1 4AA Tower Hamlets');
+ assert.ok(phrase(candidate));
+ assert.equal(phrase({...candidate,postcode:'SE1 4AA'}),false);
+ const matches=postcode=>developmentMatcher('E1 4AA')({...homes[0],postcode});
+ assert.ok(matches('E1 4AA London'));
+ for(const postcode of ['SE1 4AA London','E1 4AAB','',null]) assert.equal(matches(postcode),false);
+ assert.equal(developmentMatcher('E14')({...homes[0],postcode:'SE14'}),false);
 });
 test('commute, budget, bedrooms and saved/featured filters intersect without admitting unconfirmed routes',()=>{
  const commute={maxMinutes:40,results:[{id:'unknown',status:'unavailable'},{id:'studio',status:'ok',durationMinutes:40},{id:'family',status:'ok',durationMinutes:41}]};
