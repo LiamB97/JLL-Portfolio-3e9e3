@@ -33,6 +33,21 @@ test('rendered buyer enquiries preserve attribution and broker screens start wit
   const Preferences=(await server.ssrLoadModule('/src/Preferences.tsx')).default;
   const preferences=load(renderToStaticMarkup(createElement(Preferences)));
   assert.equal(preferences('label select').length,2);assert.equal(preferences('.preferences-panel').length,0);
+  const CommuteSearch=(await server.ssrLoadModule('/src/CommuteSearch.tsx')).default;
+  const commuteItems=seed.developments.slice(0,4);
+  const report={
+   destination:{postcode:'EC2R 8AH',lat:51.514,lng:-.089},date:'2026-10-29',time:'08:30',mode:'cycle',maxMinutes:30,
+   source:'Sample',checkedAt:'2026-10-28T10:00:00Z',
+   results:[20,30,null,31].map((durationMinutes,i)=>durationMinutes===null
+    ? {id:commuteItems[i].id,status:'unavailable'}
+    : {id:commuteItems[i].id,status:'ok',durationMinutes}),
+  };
+  const commuteCount=applied=>load(renderToStaticMarkup(createElement(CommuteSearch,{
+   items:commuteItems,report:applied,resetKey:1,onChange(){},
+  })))('.commute-search-trigger small').text();
+  assert.equal(commuteCount(report),'2 matches');
+  assert.equal(commuteCount({...report,maxMinutes:15}),'0 matches');
+  assert.equal(commuteCount(null),'');
   const Activity=(await server.ssrLoadModule('/src/StaffActivity.tsx')).default;
   const activity=load(renderToStaticMarkup(createElement(Activity,{request:async()=>[]})));
   assert.equal(activity('.activity-filters input[type=date]').length,2);
